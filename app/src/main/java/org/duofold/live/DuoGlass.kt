@@ -348,6 +348,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   }finally{paint.shader=null;if(save>=0)canvas.restoreToCount(save)}
  }
  private var bitmap:Bitmap?=null
+ private var lastGoodFlipFrame:GlassFrame?=null
  private var classic=false
  private var readinessGeneration=0
  private var readinessPending=false
@@ -508,7 +509,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   }
   preferFastRefresh();requestDraw()
  }
- override fun surfaceDestroyed(h:SurfaceHolder){projectedBlur.clear();outputWidth=0;outputHeight=0;outputFormat=0;if(!previewFlip)MotionGlass.remove(motionListener);if(!preparedStandby && !preview && !reflectedCover && display?.displayId==0)HandoffStartupTrace.event("SURFACE_DESTROYED","inner=$inner",false);removeCallbacks(clearGuard);paintedEffect=false;fallback("");readinessGeneration++;readinessPending=false;lastReadyCapture=-1;lastReadyEndpoint=-1;if(angleListening){LiveAngles.remove(angleListener);angleListening=false};targetAngle=Float.NaN;renderedAngle=Float.NaN;lastFrameNanos=0L;choreographer.removeFrameCallback(vsync);frameQueued=false;appliedRate=0f;if(!previewFlip)PreviewTransition.forgetAnimation(surfaceControl);if(!preview)GlassFrames.surface(this,null);bitmap=null;frame=null;paint.shader=null;aaNode.discardDisplayList();aaNode.setRenderEffect(null);edgeEffectKey=""}
+ override fun surfaceDestroyed(h:SurfaceHolder){projectedBlur.clear();outputWidth=0;outputHeight=0;outputFormat=0;if(!previewFlip)MotionGlass.remove(motionListener);if(!preparedStandby && !preview && !reflectedCover && display?.displayId==0)HandoffStartupTrace.event("SURFACE_DESTROYED","inner=$inner",false);removeCallbacks(clearGuard);paintedEffect=false;fallback("");lastGoodFlipFrame=null;readinessGeneration++;readinessPending=false;lastReadyCapture=-1;lastReadyEndpoint=-1;if(angleListening){LiveAngles.remove(angleListener);angleListening=false};targetAngle=Float.NaN;renderedAngle=Float.NaN;lastFrameNanos=0L;choreographer.removeFrameCallback(vsync);frameQueued=false;appliedRate=0f;if(!previewFlip)PreviewTransition.forgetAnimation(surfaceControl);if(!preview)GlassFrames.surface(this,null);bitmap=null;frame=null;paint.shader=null;aaNode.discardDisplayList();aaNode.setRenderEffect(null);edgeEffectKey=""}
  /** Reuse the exact shader painter in a normal window View, without attaching this SurfaceView. */
  fun drawEmbedded(canvas:Canvas){drawFrame(canvas)}
  private fun drawFrame(windowCanvas:Canvas?=null){
@@ -579,6 +580,11 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      GlassFramePolicy.usable(live.stamp,SystemClock.elapsedRealtime(),live.width,live.height,size.x,size.y)
     // Never project the inner-display screenshot onto the cover panel.
     // The cover's own launcher/home screen remains the compositor backdrop.
+    if(previewFlip && samePanelFrame)lastGoodFlipFrame=live
+    val cachedFlipFrame=if(previewFlip)lastGoodFlipFrame?.takeIf{
+     it.displayId==display?.displayId && it.rotation==captureRotation() &&
+      GlassFramePolicy.usable(it.stamp,SystemClock.elapsedRealtime(),it.width,it.height,size.x,size.y)
+    } else null
     val liveValid=live!=null && (preview || frozen || samePanelFrame)
     if(compositor && !projectedBlur.unavailable){
      applyRegionalBlur=true
@@ -589,12 +595,15 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      return@runCatching
     }
     val bridge=if(!liveValid && !preview && !frozen && inner && !reflectedCover && display?.displayId==0 && !context.getSharedPreferences("standalone",0).getBoolean("dual",false))CoverBridge.forDisplay(display) else null
-    val f=if(liveValid)live else bridge
-    val fresh=liveValid || bridge!=null
+    // Brief capture gaps during a same-panel remap reuse the last validated
+    // frame only while its display, rotation and physical size still match.
+    val f=if(liveValid)live else if(previewFlip)cachedFlipFrame else bridge
+    val fresh=liveValid || cachedFlipFrame!=null || bridge!=null
     val shader=program
     if(previewFlip && rendering=="normal" && (f==null || shader==null)){
-     fallback("capture unavailable; procedural Flip glass")
-     drawFlipFallback(canvas,amount,inner,rotation)
+     // A line-only procedural substitute is not the Duo fold projection.
+     // Keep the layer transparent until a valid same-panel capture is ready.
+     fallback(if(shader==null)"shader unavailable; waiting for renderer" else "capture unavailable; waiting for same-panel frame")
      return@runCatching
     }
     if(fresh && shader!=null && f!=null){
@@ -676,9 +685,8 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      val horizontal=rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_270
      val reversed=rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_180
      if(previewFlip){
-      // A secure keyguard frame may be intentionally unavailable to app capture.
-      // Never replace that protected content with an opaque black overlay.
-      drawFlipFallback(canvas,amount,inner,rotation)
+      // Never substitute the moving-line fallback for the real Duo shader.
+      // Keep protected or uncaptured content untouched until a valid frame arrives.
      }else{
       val colors=IntArray(65){i->var x=i/64f;if(reversed)x=1f-x;val edge=if(inner)1f-2*x else x;Color.argb((255*DuoShadeCurve.alpha(amount,edge,intensity)).toInt(),0,0,0)}
       paint.shader=LinearGradient(0f,0f,if(horizontal)0f else width.toFloat(),if(horizontal)height.toFloat() else 0f,colors,null,Shader.TileMode.CLAMP)
