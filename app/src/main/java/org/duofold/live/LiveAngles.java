@@ -5,14 +5,15 @@ import android.graphics.PixelFormat;
 import android.os.*;
 import android.view.*;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArraySet;
 import rikka.shizuku.Shizuku;
 /** Session-scoped wallpaper commands; Binder reads run off the UI thread. */
 public final class LiveAngles {
  public interface Listener { void angle(float value,long nanos); }
- private static final Set<Listener> listeners=new HashSet<>();
- private static float angle=Float.NaN;
- private static long last=0;
- private static float externalAngle=Float.NaN;
+ private static final Set<Listener> listeners=new CopyOnWriteArraySet<>();
+ private static volatile float angle=Float.NaN;
+ private static volatile long last=0;
+ private static volatile float externalAngle=Float.NaN;
  private static volatile int externalDirection=0;
  public static boolean dualActive=false;
  public static String screenshotTrace="Screenshot trace idle";
