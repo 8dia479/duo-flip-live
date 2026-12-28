@@ -2,6 +2,7 @@ package org.duofold.live
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Color
 import android.view.*
 import android.view.animation.DecelerateInterpolator
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,7 +16,11 @@ internal class NativeInnerOverlay(service:StandaloneService,display:Display,inte
  private val context=service.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,null)
  private val wm=context.getSystemService(WindowManager::class.java)
  private val owner=OverlayOwner()
- private val view=ComposeView(context)
+ private val view=ComposeView(context).apply {
+  // Keep the cover panel in a low-visual-activity black standby state while
+  // its renderer and hinge listener remain attached for immediate transitions.
+  setBackgroundColor(if(innerPanel) Color.TRANSPARENT else Color.BLACK)
+ }
  private var targetVisible=false
  var draws=0;private set
  var strength=0f;private set
