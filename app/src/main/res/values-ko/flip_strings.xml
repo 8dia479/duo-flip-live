@@ -120,6 +120,7 @@
  <string name="flip_shizuku_denied">Shizuku의 허용된 앱에서 Duo Flip을 허용하세요.</string>
  <string name="flip_ok">확인</string>
  <string name="flip_interval">최근 센서 업데이트 간격: %1$.1f ms (변화 감지 이벤트는 주기적이지 않음)</string>
+ <string name="photo_wallpaper_description">힌지 센서 테스트용 실험적 사진 배경화면</string>
  <string name="app_name">Duo Flip</string>
  <string name="flip_vendor_permission">삼성 센서 권한: %1$s. 삼성 정책에 따라 제한될 수 있습니다.</string>
  <string name="flip_perm_yes">허용됨</string>
