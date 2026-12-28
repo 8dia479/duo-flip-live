@@ -583,7 +583,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     if(previewFlip && samePanelFrame)lastGoodFlipFrame=live
     val cachedFlipFrame=if(previewFlip)lastGoodFlipFrame?.takeIf{
      it.displayId==display?.displayId && it.rotation==captureRotation() &&
-      GlassFramePolicy.usable(it.stamp,SystemClock.elapsedRealtime(),it.width,it.height,size.x,size.y)
+      GlassFramePolicy.usableFlipCache(it.stamp,SystemClock.elapsedRealtime(),it.width,it.height,size.x,size.y)
     } else null
     val liveValid=live!=null && (preview || frozen || samePanelFrame)
     if(compositor && !projectedBlur.unavailable){
