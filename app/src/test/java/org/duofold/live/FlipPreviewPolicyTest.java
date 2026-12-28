@@ -53,9 +53,9 @@ public class FlipPreviewPolicyTest {
   assertEquals(2,FlipPreviewPolicy.liveShaderRotation(3));
  }
 
- @Test public void coverTransitionAlwaysUsesCameraUpOrientation() {
+ @Test public void coverShaderFollowsCurrentDisplayRotation() {
   for(int rotation=0;rotation<4;rotation++) {
-   assertEquals(3,FlipPreviewPolicy.coverShaderRotation(rotation));
+   assertEquals(rotation,FlipPreviewPolicy.coverShaderRotation(rotation));
   }
  }
  @Test(expected=IllegalArgumentException.class) public void invalidRotationRejected(){FlipPreviewPolicy.shaderRotation(-1);}
