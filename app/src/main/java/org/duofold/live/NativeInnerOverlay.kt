@@ -3,6 +3,7 @@ package org.duofold.live
 import android.content.Context
 import android.graphics.PixelFormat
 import android.view.*
+import android.view.animation.DecelerateInterpolator
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
@@ -15,6 +16,7 @@ internal class NativeInnerOverlay(service:StandaloneService,display:Display,inte
  private val wm=context.getSystemService(WindowManager::class.java)
  private val owner=OverlayOwner()
  private val view=ComposeView(context)
+ private var targetVisible=false
  var draws=0;private set
  var strength=0f;private set
  var attached=false;private set
@@ -32,8 +34,20 @@ internal class NativeInnerOverlay(service:StandaloneService,display:Display,inte
    }
   }
  }
- fun setVisible(visible:Boolean){view.alpha=if(visible)1f else 0f}
+ /** Cross-fade only when panel visibility changes; refresh polling must not restart it. */
+ fun setVisible(visible:Boolean){
+  if(targetVisible==visible)return
+  targetVisible=visible
+  view.animate().cancel()
+  view.animate()
+   .alpha(if(visible)1f else 0f)
+   .setDuration(180L)
+   .setInterpolator(DecelerateInterpolator())
+   .start()
+ }
  fun show(){
+  targetVisible=false
+  view.animate().cancel()
   view.alpha=0f
   val params=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -45,6 +59,8 @@ internal class NativeInnerOverlay(service:StandaloneService,display:Display,inte
   catch(e:Exception){dismiss();throw e}
  }
  fun dismiss(){
+  view.animate().cancel()
+  targetVisible=false
   if(attached)runCatching{wm.removeViewImmediate(view)}
   attached=false;owner.registry.currentState=Lifecycle.State.DESTROYED;view.disposeComposition()
  }
