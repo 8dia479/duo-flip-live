@@ -285,7 +285,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   val w=maxOf(1,width/divisor)*factor;val h=maxOf(1,height/divisor)*factor
   if(w!=bufferWidth || h!=bufferHeight){bufferWidth=w;bufferHeight=h;holder.setFixedSize(w,h)}
  }
- override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);clipBounds=if(previewFlip)Rect(0,0,w,h/2) else null;updateBufferSize()}
+ override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);clipBounds=null;updateBufferSize()}
  private val angleListener=LiveAngles.Listener { value,_ ->
   if(!preparedStandby && value.isFinite() && value!=targetAngle){targetAngle=value;requestDraw()}
  }
@@ -666,13 +666,10 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      shader.setFloatUniform("horizontal",if(rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_270)1f else 0f)
      shader.setFloatUniform("reverse",if(rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_180)1f else 0f)
      paint.shader=shader
-     val upperHalfOnly=previewFlip && inner && LiveAngles.externalDirection()<0
-     if(upperHalfOnly){
-      val save=canvas.save()
-      canvas.clipRect(0f,0f,width.toFloat(),height*.5f)
-      drawGlass(canvas,aaMode,RenderQuality.antialias(quality.getFloat("antialias_strength",.35f)))
-      canvas.restoreToCount(save)
-     }else drawGlass(canvas,aaMode,RenderQuality.antialias(quality.getFloat("antialias_strength",.35f)))
+     // Flip clamshell panels are each one continuous display. Never clip the
+     // animation to the upper half based on hinge direction; that was a Fold-only
+     // assumption and cut the cover/inner animation in half during closing.
+     drawGlass(canvas,aaMode,RenderQuality.antialias(quality.getFloat("antialias_strength",.35f)))
      if(regionalCompositor)applyRegionalBlur=true
      if(bridge!=null){
       bridgeDraw=true
