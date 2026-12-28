@@ -425,7 +425,11 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    if(!preparedStandby && !preview && targetAngle.isFinite() && angleFresh()){
     val dt=if(lastFrameNanos==0L)8.33f else ((now-lastFrameNanos)/1_000_000f).coerceIn(1f,50f)
     if(!renderedAngle.isFinite() && !inner && targetAngle<=12f && context.getSharedPreferences("standalone",0).getBoolean("window_reveal_v2",true) && context.getSharedPreferences("standalone",0).getBoolean("startup_easing",true))renderedAngle=0f
-    renderedAngle=FrameSmoothing.step(renderedAngle,targetAngle,dt,smoothingMs)
+    // DuoLiveShade already smooths Flip HAL samples at 30 ms on Compose vsync.
+    // Do not apply the Fold-oriented 120 ms filter a second time here: that
+    // stacked filter makes the physical panel animation visibly trail the hinge.
+    renderedAngle=if(previewFlip)targetAngle.coerceIn(0f,180f)
+      else FrameSmoothing.step(renderedAngle,targetAngle,dt,smoothingMs)
     hingeAngle=renderedAngle
     val closedThreshold=context.getSharedPreferences("standalone",0).getFloat("closed_threshold",2f)
     val normal=if(previewFlip)FlipGlassCurve.progress(renderedAngle,inner,LiveAngles.externalDirection(),openThreshold,closedThreshold)
