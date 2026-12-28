@@ -9,5 +9,12 @@ class GlassFramePolicyTest {
   assertTrue(GlassFramePolicy.usable(1000,1200,720,748,900,935))
   assertFalse(GlassFramePolicy.usable(1000,1200,720,748,720,2640))
  }
+ @Test fun flipCacheSurvivesCaptureGapButRemainsBounded(){
+  assertTrue(GlassFramePolicy.usableFlipCache(1000,3000,1248,1972,1248,1972))
+  assertFalse(GlassFramePolicy.usableFlipCache(1000,3421,1248,1972,1248,1972))
+ }
+ @Test fun flipCacheStillRejectsWrongPanelGeometry(){
+  assertFalse(GlassFramePolicy.usableFlipCache(1000,1100,1248,1972,2448,1848))
+ }
  @Test fun rotationAndFutureTimestampsRejected(){assertFalse(GlassFramePolicy.usable(1000,1100,1248,1972,1972,1248));assertFalse(GlassFramePolicy.usable(1100,1000,1248,1972,1248,1972))}
 }
