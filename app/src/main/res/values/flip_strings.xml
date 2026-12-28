@@ -120,6 +120,7 @@ Panel candidates are not confirmed identities.</string>
  <string name="flip_shizuku_denied">Allow Duo Flip in Shizuku authorized apps.</string>
  <string name="flip_ok">OK</string>
  <string name="flip_interval">Last sensor update interval: %1$.1f ms (on-change events are not periodic)</string>
+ <string name="photo_wallpaper_description">Experimental photo wallpaper for hinge-reader testing</string>
  <string name="app_name">Duo Flip</string>
  <string name="flip_vendor_permission">Samsung sensor permission: %1$s. It may be restricted by Samsung.</string>
  <string name="flip_perm_yes">granted</string>
