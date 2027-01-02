@@ -152,7 +152,7 @@ class MainActivity:ComponentActivity(){
      Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=maxOf(20, (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp-720)/2).dp,vertical=24.dp),verticalArrangement=Arrangement.spacedBy(20.dp)){
       Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff263d5b),Color(0xff252139))),RoundedCornerShape(32.dp)).padding(26.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
        DuoSignature()
-       Text("Duo Fold Live",style=MaterialTheme.typography.headlineLarge)
+       Text("Duo Flip",style=MaterialTheme.typography.headlineLarge)
        Text("Make every fold feel fluid.",style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
        Toggle("Enable animation",enabled){
         
@@ -222,7 +222,7 @@ class MainActivity:ComponentActivity(){
           RadioButton(selected=dual==shot,onClick=null)
           Column(Modifier.weight(1f).padding(start=8.dp)){
            Text(label,style=MaterialTheme.typography.titleMedium)
-           Text(if(shot && !screenshotUnlocked)"Coming soon · In active development" else if(shot)"Experimental testing mode. Closer to the iPhone Duo approach: a frozen outgoing screen with live content on the incoming screen. Samsung’s final display switch may briefly go black." else "A custom live-screen experience built for Z Fold 8, unique to Duo Fold Live. A black transition midway through the fold masks Samsung’s display-switch limitation.",style=MaterialTheme.typography.bodySmall)
+           Text(if(shot && !screenshotUnlocked)"Coming soon · In active development" else if(shot)"Experimental testing mode. Closer to the iPhone Duo approach: a frozen outgoing screen with live content on the incoming screen. Samsung’s final display switch may briefly go black." else "A custom live-screen experience built for Z Fold 8, unique to Duo Flip. A black transition midway through the fold masks Samsung’s display-switch limitation.",style=MaterialTheme.typography.bodySmall)
           }
          }
         }
@@ -495,11 +495,11 @@ class MainActivity:ComponentActivity(){
         }
 
        }
-       Button(onClick={val report=StandaloneService.instance?.report(includeHealthHistory=false)?:"Duo Fold Live: accessibility disconnected";getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Duo Fold Live",report));android.widget.Toast.makeText(this@MainActivity,"Status report copied",android.widget.Toast.LENGTH_SHORT).show()}){Text("Copy status report")}
-       TextButton(colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.tertiary),onClick={val report=StandaloneService.instance?.report(includeHealthHistory=true)?:"Duo Fold Live: accessibility disconnected";getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Duo Fold Live",report));android.widget.Toast.makeText(this@MainActivity,"Report with health history copied",android.widget.Toast.LENGTH_SHORT).show()}){Text("With health history",style=MaterialTheme.typography.labelSmall)}
+       Button(onClick={val report=StandaloneService.instance?.report(includeHealthHistory=false)?:"Duo Flip: accessibility disconnected";getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Duo Flip",report));android.widget.Toast.makeText(this@MainActivity,"Status report copied",android.widget.Toast.LENGTH_SHORT).show()}){Text("Copy status report")}
+       TextButton(colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.tertiary),onClick={val report=StandaloneService.instance?.report(includeHealthHistory=true)?:"Duo Flip: accessibility disconnected";getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Duo Flip",report));android.widget.Toast.makeText(this@MainActivity,"Report with health history copied",android.widget.Toast.LENGTH_SHORT).show()}){Text("With health history",style=MaterialTheme.typography.labelSmall)}
        if(advanced){
       SettingsCard("Notifications","Manage Android notification visibility."){
-       Text("Hide the persistent running notification in Samsung’s notification settings. Duo Fold Live will continue running.",style=MaterialTheme.typography.bodySmall)
+       Text("Hide the persistent running notification in Samsung’s notification settings. Duo Flip will continue running.",style=MaterialTheme.typography.bodySmall)
        OutlinedButton(onClick={
         FoldBackgroundService.createNotificationChannel(this@MainActivity)
         try{startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName).putExtra(Settings.EXTRA_CHANNEL_ID,"fold_live"))}
@@ -514,8 +514,8 @@ class MainActivity:ComponentActivity(){
        Button(onClick={SupportPrompts.open(this@MainActivity);supportBanner=false}){Text("Support on Ko-fi")}
        InfoLabel("Support reminders","First shown after 3 days of successful use, then 7 days later, 14 days later, and every 30 days. You can snooze or stop reminders.")
       }
-      Text("Duo Fold Live ${BuildConfig.VERSION_NAME} · Glass reference: chuspeeism/iphone-duo (MIT).",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-      Text("Duo Fold Live is an open-source project, provided “as is” without warranties. Use it at your own risk. To the extent permitted by applicable law, the authors and contributors are not liable for device damage, data loss, malfunctions, or other harm arising from its use. Not affiliated with or endorsed by Samsung.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+      Text("Duo Flip ${BuildConfig.VERSION_NAME} · Glass reference: chuspeeism/iphone-duo (MIT).",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+      Text("Duo Flip is an open-source project, provided “as is” without warranties. Use it at your own risk. To the extent permitted by applicable law, the authors and contributors are not liable for device damage, data loss, malfunctions, or other harm arising from its use. Not affiliated with or endorsed by Samsung.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
      }
     }
    }

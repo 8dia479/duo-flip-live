@@ -46,7 +46,7 @@ public class PhotoInstrumentation extends Instrumentation {
    // to the same framework packages used by the existing wallpaper renderer.
    if(!org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("Landroid/view/", "Landroid/window/", "Landroid/app/", "Landroid/os/", "Landroid/accessibilityservice/IAccessibilityServiceConnection;"))
     throw new IllegalStateException("Wallpaper framework access unavailable; fold animation remains running");
-   // Do not suspend Duo Fold Live's accessibility service during this experiment.
+   // Do not suspend Duo Flip's accessibility service during this experiment.
    automation=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
    if(automation==null)throw new IllegalStateException("UiAutomation unavailable");
    automation.adoptShellPermissionIdentity("android.permission.INTERNAL_SYSTEM_WINDOW","android.permission.MANAGE_ACTIVITY_TASKS","android.permission.ACCESS_SURFACE_FLINGER");

@@ -101,13 +101,13 @@ public class FoldBackgroundService extends Service {
 createNotificationChannel(this);}
  public static void createNotificationChannel(Context context){
   NotificationChannel channel=new NotificationChannel("fold_live","Fold animation running",NotificationManager.IMPORTANCE_LOW);
-  channel.setDescription("Routine running status. You can hide this category while Duo Fold Live keeps running.");
+  channel.setDescription("Routine running status. You can hide this category while Duo Flip keeps running.");
   context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
  }
  private Notification notification(String message){
   PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,FlipHomeActivity.class),PendingIntent.FLAG_IMMUTABLE);
   PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,FoldBackgroundService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
-  return new Notification.Builder(this,"fold_live").setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("Duo Fold Live is running").setContentText(message).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(null,"Stop all",stop).build()).build();
+  return new Notification.Builder(this,"fold_live").setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("Duo Flip is running").setContentText(message).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(null,"Stop all",stop).build()).build();
  }
  public int onStartCommand(Intent i,int flags,int id){
   // Must promote even when restoring a now-disabled service, then stop cleanly.
