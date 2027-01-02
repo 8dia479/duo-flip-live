@@ -92,4 +92,31 @@ class FlipSamsungHingeEstimatorTest {
         }
         assertTrue("frame jump of $largest degrees", largest < 3f)
     }
+
+    @Test fun acceptsAFinalFastJumpThatNothingFollows() {
+        val estimator = FlipSamsungHingeEstimator()
+        estimator.add(60f, 1_000_000_000L, FlipSensorHalParser.SOURCE_FOLDING)
+        estimator.add(70f, 1_030_000_000L, FlipSensorHalParser.SOURCE_FOLDING)
+        estimator.add(180f, 1_130_000_000L, FlipSensorHalParser.SOURCE_FOLDING)
+        assertTrue(estimator.estimate(1_140_000_000L) < 110f)
+        assertEquals(180f, estimator.estimate(1_200_000_000L), 0f)
+        assertEquals(180f, estimator.estimate(5_000_000_000L), 0f)
+    }
+
+    @Test fun fastUnfoldFinishesWhenTheLastSamplesNeverArrive() {
+        val estimator = FlipSamsungHingeEstimator()
+        for (i in 0..5) estimator.add(90f + 10f * i, 1_000_000_000L + i * 30_000_000L, FlipSensorHalParser.SOURCE_FOLDING)
+        assertTrue(estimator.estimate(1_160_000_000L) < 165f)
+        assertEquals(180f, estimator.estimate(1_280_000_000L), 0f)
+        assertEquals(180f, estimator.estimate(4_000_000_000L), 0f)
+        // Folding again must leave the open position at once.
+        estimator.add(130f, 4_500_000_000L, FlipSensorHalParser.SOURCE_FOLDING)
+        assertEquals(130f, estimator.estimate(4_500_000_000L), 1f)
+    }
+
+    @Test fun slowUnfoldStillRestsWhereItStops() {
+        val estimator = FlipSamsungHingeEstimator()
+        for (i in 0..5) estimator.add(90f + 10f * i, 1_000_000_000L + i * 150_000_000L, FlipSensorHalParser.SOURCE_FOLDING)
+        assertTrue(estimator.estimate(2_500_000_000L) < 156f)
+    }
 }

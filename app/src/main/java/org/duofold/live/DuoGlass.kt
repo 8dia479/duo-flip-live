@@ -504,8 +504,9 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    val rendering=GlassRenderOptions.mode(context)
    val deviceLocked=previewFlip && context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
    // Never show an image captured while unlocked on top of the lock screen.
-   if(lastGoodFlipFrame?.let{FlipPreviewPolicy.frameAllowed(it.locked,deviceLocked)}==false)lastGoodFlipFrame=null
-   val safeFrame=frame?.takeIf{!previewFlip || preview || frozen || FlipPreviewPolicy.frameAllowed(it.locked,deviceLocked)}
+   fun flipUsable(f:GlassFrame)=FlipPreviewPolicy.frameAllowed(f.locked,deviceLocked) && (inner || f.stamp>=FlipCoverOrientation.changedAtMs)
+   if(lastGoodFlipFrame?.let{flipUsable(it)}==false)lastGoodFlipFrame=null
+   val safeFrame=frame?.takeIf{!previewFlip || preview || frozen || flipUsable(it)}
    // The lock screen itself can be captured, but PIN entry is protected. Without a usable
    // image, fall back to Samsung's compositor background blur plus the hinge shading.
    val keyguardLocked=deviceLocked && run{

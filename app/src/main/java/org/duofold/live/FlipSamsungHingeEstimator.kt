@@ -32,6 +32,7 @@ internal class FlipSamsungHingeEstimator {
     private var direction = 0
     private var velocity = 0f
     private var held = Float.NaN
+    private var settled = false
 
     fun add(angle: Float, sampleNanos: Long, source: Int) {
         if (!angle.isFinite() || angle !in 0f..180f || sampleNanos <= 0L) return
@@ -83,6 +84,15 @@ internal class FlipSamsungHingeEstimator {
             return
         }
 
+        accept(track, angle, sampleNanos)
+    }
+
+    private fun accept(track: Track, angle: Float, sampleNanos: Long) {
+        val previous = track.angle
+        if (settled) {
+            settled = false
+            held = Float.NaN
+        }
         if (lastNanos != 0L && sampleNanos - lastNanos > GAP_NANOS) beginMovement()
 
         val moved = if (previous.isFinite()) angle - previous else 0f
@@ -122,8 +132,28 @@ internal class FlipSamsungHingeEstimator {
         held = angle
     }
 
+    /** A fast movement often ends on its largest jump, and a resting hinge sends nothing to confirm it. */
+    private fun acceptUnanswered(nowNanos: Long) {
+        for (track in tracks) {
+            if (!track.pendingAngle.isFinite() || nowNanos - track.pendingNanos < UNANSWERED_NANOS) continue
+            val angle = track.pendingAngle
+            val nanos = track.pendingNanos
+            track.clearPending()
+            // The other sensor may have moved on, or contradicted the jump, in the meantime.
+            if (nanos >= lastNanos) accept(track, angle, nanos)
+        }
+    }
+
     fun estimate(nowNanos: Long): Float {
+        acceptUnanswered(nowNanos)
         if (!lastAngle.isFinite()) return Float.NaN
+        // Samples are about 10 degrees apart, so silence during a fast unfold means the hinge has
+        // reached its stop rather than that it is still on the way.
+        if (settled || (direction > 0 && velocity >= FAST_OPEN_DEG_S && lastAngle >= FAST_OPEN_FROM_DEG &&
+                nowNanos - lastNanos in FAST_OPEN_SILENCE_NANOS..GAP_NANOS)) {
+            settled = true
+            return hold(180f)
+        }
         if (velocity == 0f || direction == 0) return hold(lastAngle)
         if (nowNanos < lastNanos || nowNanos - lastNanos > MAX_COAST_NANOS) {
             return hold(held.takeIf { it.isFinite() } ?: lastAngle)
@@ -173,6 +203,7 @@ internal class FlipSamsungHingeEstimator {
         direction = 0
         velocity = 0f
         held = Float.NaN
+        settled = false
     }
 
     private fun crossSpeed(nowNanos: Long): Float {
@@ -201,5 +232,9 @@ internal class FlipSamsungHingeEstimator {
         const val CONFIRM_RADIUS_DEG = 11f
         const val CONTINUATION_TOLERANCE_DEG = 8f
         const val SPIKE_RETURN_RADIUS_DEG = 10f
+        const val UNANSWERED_NANOS = 60_000_000L
+        const val FAST_OPEN_DEG_S = 200f
+        const val FAST_OPEN_FROM_DEG = 130f
+        const val FAST_OPEN_SILENCE_NANOS = 120_000_000L
     }
 }

@@ -110,6 +110,7 @@ public final class FlipSensorHalReader extends Binder {
         result.putString("lastLine", lastLine);
         result.putString("recentLines", recentLinesText());
         result.putString("panelState", panelState.status());
+        result.putBoolean("dualApplied", panelState.dualApplied());
         return result;
     }
 

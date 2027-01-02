@@ -124,6 +124,8 @@ internal class FlipSamsungAngleSource(
                 return
             }
             consecutiveReadFailures = 0
+            val dual = result.getBoolean("dualApplied")
+            if (dual != FlipCoverOrientation.dualApplied) main.post { if (active && polling) FlipCoverOrientation.markDualApplied(dual) }
             val diagnostics = buildString {
                 append(result.getString("recentLines").orEmpty())
                 val panelState = result.getString("panelState").orEmpty()
@@ -185,7 +187,7 @@ internal class FlipSamsungAngleSource(
         if (polling == value) return
         polling = value
         worker?.removeCallbacks(poll)
-        if (value) worker?.post(poll)
+        if (value) worker?.post(poll) else main.post { FlipCoverOrientation.markDualApplied(false) }
     }
 
     fun start() {
@@ -363,6 +365,7 @@ internal class FlipSamsungAngleSource(
 
     /** Without [removeService] the shared process keeps running for its other users. */
     private fun releaseBinding(removeService: Boolean) {
+        main.post { FlipCoverOrientation.markDualApplied(false) }
         val previousArgs = args
         args = null
         binder = null

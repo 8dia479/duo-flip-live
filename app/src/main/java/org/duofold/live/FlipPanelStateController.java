@@ -46,9 +46,9 @@ public final class FlipPanelStateController {
     private boolean initialized;
     private boolean externalOverride;
     private boolean ownsOverride;
-    private int dualStateId = -1;
+    private volatile int dualStateId = -1;
     private int closedStateId = -1;
-    private int appliedId = -1;
+    private volatile int appliedId = -1;
     private int settleChecks;
     private volatile boolean wakePending;
     private volatile String status = "Flip dual-panel control off; One UI manages both screens";
@@ -127,6 +127,9 @@ public final class FlipPanelStateController {
         handler.removeCallbacks(watchClosed);
         handler.postDelayed(watchClosed, WATCH_MS);
     }
+
+    /** Whether both panels are being forced on right now, as opposed to merely wanted. */
+    public boolean dualApplied() { return appliedId >= 0 && appliedId == dualStateId; }
 
     public String status() { return status; }
 

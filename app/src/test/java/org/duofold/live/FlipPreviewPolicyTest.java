@@ -59,15 +59,11 @@ public class FlipPreviewPolicyTest {
   assertEquals(1,FlipPreviewPolicy.coverShaderRotation(2));
  }
  @Test public void sidewaysCoverContentIsTurnedBackUpright() {
-  // Unknown, or same rotation as the primary cover: half a turn off on the device.
-  assertEquals(2,FlipPreviewPolicy.contentTurns(-1,1,0));
-  assertEquals(0,FlipPreviewPolicy.contentTurns(-1,1,2));
-  for(int upright=0;upright<4;upright++){
-   assertEquals(2,FlipPreviewPolicy.contentTurns(upright,upright,0));
-   // Once the real display reaches the target, the image must not be turned a second time.
-   for(int user=0;user<4;user++)
-    assertEquals(0,FlipPreviewPolicy.contentTurns(upright,FlipPreviewPolicy.coverTargetRotation(upright,user),user));
-  }
+  assertEquals(2,FlipPreviewPolicy.contentTurns(true,0));
+  assertEquals(1,FlipPreviewPolicy.contentTurns(true,3));
+ }
+ @Test public void normalClosedCoverIsNeverCoveredByATurnedImage() {
+  for(int user=0;user<4;user++)assertEquals(0,FlipPreviewPolicy.contentTurns(false,user));
  }
  @Test public void unlockedContentNeverAppearsOverTheLockScreen() {
   assertFalse(FlipPreviewPolicy.frameAllowed(false,true));
