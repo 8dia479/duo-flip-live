@@ -39,6 +39,8 @@ public final class FlipPanelStateController {
     /** The lid just left the closed position; near-zero angles must not cancel the request. */
     private boolean opening;
     private boolean closing;
+    /** The current DUAL request began by folding an open phone, whose cover is still unlit. */
+    private volatile boolean folding;
     private long movedAtMs;
     private long dualSinceMs;
     private long lidShutAtMs;
@@ -99,7 +101,12 @@ public final class FlipPanelStateController {
             int next = FlipPanelTransitionPolicy.next(desiredMode, angle);
             if (next == desiredMode) return;
             desiredMode = next;
-            if (next == FlipPanelTransitionPolicy.DUAL) startWatch(now);
+            if (next == FlipPanelTransitionPolicy.DUAL) {
+                startWatch(now);
+                folding = closing;
+                // Flip 6 does not always log the lid-opening event, so unfolding is also known by angle.
+                if (!closing && angle < 90f) wakePending = true;
+            }
             handler.removeCallbacks(applyLatest);
             handler.post(applyLatest);
         }
@@ -111,6 +118,7 @@ public final class FlipPanelStateController {
             if (!enabled || handler == null) return;
             opening = true;
             closing = false;
+            folding = false;
             movedAngle = Float.NaN;
             idle = false;
             wakePending = true;
@@ -218,7 +226,7 @@ public final class FlipPanelStateController {
             return;
         }
         // Only an unlit cover needs a curtain first; unfolding and closing must not wait.
-        if (target == FlipPanelTransitionPolicy.DUAL) beginSwitch(wakePending ? 0L : CURTAIN_LEAD_MS);
+        if (target == FlipPanelTransitionPolicy.DUAL) beginSwitch(folding ? CURTAIN_LEAD_MS : 0L);
         else if (dualApplied()) beginSwitch(0L);
         CommandResult request = run("cmd", "device_state", "state", Integer.toString(id));
         // A timed-out command may still have taken effect; treat it as owned so it is reset.

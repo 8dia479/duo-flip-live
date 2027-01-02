@@ -49,6 +49,12 @@ public class FlipPanelTransitionPolicyTest {
         assertEquals(-1, FlipPanelStateController.findDualState("DeviceState{identifier=0, name='CLOSED'}"));
     }
 
+    @Test public void firstUnfoldingSampleLightsTheInnerPanel() {
+        assertEquals(DUAL, sweep(AUTO, 0f, 10f));
+        assertEquals(DUAL, sweep(CLOSED, 0f, 13f));
+        assertEquals(AUTO, sweep(AUTO, 0f, 4f, 6.1f));
+    }
+
     @Test public void closedPhoneAlwaysReturnsToTheRealCover() {
         assertTrue(FlipPanelTransitionPolicy.handToCover(true, true, 0L, 0L));
         // Unfolding has just begun and the system still reports closed.
