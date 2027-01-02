@@ -53,10 +53,17 @@ public class FlipPreviewPolicyTest {
   assertEquals(2,FlipPreviewPolicy.liveShaderRotation(3));
  }
 
- @Test public void coverShaderFollowsDisplayRotationPlusUserCalibration() {
-  for(int rotation=0;rotation<4;rotation++)for(int turns=0;turns<4;turns++) {
-   assertEquals((rotation+turns)%4,FlipPreviewPolicy.coverShaderRotation(rotation,turns));
-  }
+ @Test public void coverHingeIsAtTheTopUnlessCorrected() {
+  assertEquals(3,FlipPreviewPolicy.coverShaderRotation(0));
+  assertEquals(0,FlipPreviewPolicy.coverShaderRotation(1));
+  assertEquals(1,FlipPreviewPolicy.coverShaderRotation(2));
+ }
+ @Test public void sidewaysCoverContentIsTurnedBackUpright() {
+  assertEquals(0,FlipPreviewPolicy.contentTurns(-1,1));
+  assertEquals(0,FlipPreviewPolicy.contentTurns(1,1));
+  assertEquals(1,FlipPreviewPolicy.contentTurns(1,0));
+  assertEquals(3,FlipPreviewPolicy.contentTurns(0,1));
+  assertEquals(3,FlipPreviewPolicy.contentTurns(3,0));
  }
  @Test(expected=IllegalArgumentException.class) public void invalidRotationRejected(){FlipPreviewPolicy.shaderRotation(-1);}
 }

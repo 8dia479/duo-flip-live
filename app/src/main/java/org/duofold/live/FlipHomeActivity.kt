@@ -193,8 +193,8 @@ class FlipHomeActivity : ComponentActivity(), SensorEventListener {
   val prefs = remember { getSharedPreferences("flip_preview", 0) }
   val runtimePrefs = remember { getSharedPreferences("standalone", 0) }
   var animationEnabled by remember { mutableStateOf(runtimePrefs.getBoolean("enabled", false)) }
-  var coverTurns by remember { mutableIntStateOf(runtimePrefs.getInt("flip_cover_turns", 0)) }
-  var dualPanels by remember { mutableStateOf(runtimePrefs.getBoolean("flip_dual_panels", false)) }
+  var coverTurns by remember { mutableIntStateOf(runtimePrefs.getInt("flip_cover_effect_turns", 0)) }
+  var dualPanels by remember { mutableStateOf(runtimePrefs.getBoolean("flip_dual_panels", true)) }
   val transitionPreviewFrame = remember { createTransitionPreviewFrame() }
   var frameNow by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
   LaunchedEffect(samsungReceivedAtNs) {
@@ -335,7 +335,7 @@ class FlipHomeActivity : ComponentActivity(), SensorEventListener {
       Text(getString(R.string.flip_cover_turns_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       OutlinedButton(onClick = {
        coverTurns = (coverTurns + 1) % 4
-       runtimePrefs.edit().putInt("flip_cover_turns", coverTurns).apply()
+       runtimePrefs.edit().putInt("flip_cover_effect_turns", coverTurns).apply()
       }) { Text(getString(R.string.flip_cover_turns_button)) }
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
        Text(getString(R.string.flip_dual_panels), Modifier.weight(1f))

@@ -12,7 +12,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Opt-in request for Samsung's concurrent-inner posture while the Flip is moving.
+ * Requests Samsung's concurrent-inner posture while the Flip is moving (user switchable).
  * Runs in the Shizuku shell user service. The override lives in system_server and outlives
  * this process, so a marker file records ownership and lets the next start release it.
  */
@@ -20,21 +20,31 @@ public final class FlipPanelStateController {
     private static final Pattern STATE = Pattern.compile("identifier=(\\d+),\\s*name='([^']+)'");
     private static final Pattern ACTIVE_OVERRIDE =
             Pattern.compile("(?im)^\\s*Override state:\\s*(?:DeviceState\\{identifier=)?(\\d+)");
+    private static final Pattern BASE_STATE =
+            Pattern.compile("(?im)^\\s*Base state:\\s*(?:DeviceState\\{identifier=)?(\\d+)");
     private static final File MARKER = new File("/data/local/tmp/duo_flip_panel_override");
     private static final long COMMAND_TIMEOUT_MS = 1_200L;
+    private static final long IDLE_RELEASE_MS = 8_000L;
 
     private final Object lock = new Object();
     private Handler handler;
     private boolean enabled;
     private int desiredMode = FlipPanelTransitionPolicy.AUTO;
+    private boolean idle;
+    private float movedAngle = Float.NaN;
     // Handler thread only.
     private boolean initialized;
     private boolean externalOverride;
     private boolean ownsOverride;
     private int dualStateId = -1;
+    private int closedStateId = -1;
+    private int appliedId = -1;
+    private int settleChecks;
     private volatile String status = "Flip dual-panel control off; One UI manages both screens";
 
     private final Runnable applyLatest = this::applyDesiredMode;
+    private final Runnable settleClosed = this::settleClosed;
+    private final Runnable idleRelease = this::idleRelease;
 
     /** Release an override left by a killed Duo process, whether or not control is enabled. */
     public void recover() {
@@ -57,6 +67,13 @@ public final class FlipPanelStateController {
     public void update(float angle) {
         synchronized (lock) {
             if (!enabled || handler == null) return;
+            if (!Float.isFinite(movedAngle) || Math.abs(angle - movedAngle) >= 3f) {
+                movedAngle = angle;
+                idle = false;
+                handler.removeCallbacks(idleRelease);
+                handler.postDelayed(idleRelease, IDLE_RELEASE_MS);
+            }
+            if (idle) return;
             int next = FlipPanelTransitionPolicy.next(desiredMode, angle);
             if (next == desiredMode) return;
             desiredMode = next;
@@ -106,6 +123,7 @@ public final class FlipPanelStateController {
                 return;
             }
             dualStateId = findDualState(states.output);
+            closedStateId = findState(states.output, "CLOSED");
             initialized = true;
         }
         if (dualStateId < 0) {
@@ -116,41 +134,76 @@ public final class FlipPanelStateController {
         externalOverride = !policy.ok() || (!ownsOverride && activeOverride(policy.output) >= 0);
         status = externalOverride
                 ? "Another device-state override is active; Duo left it untouched"
-                : "Flip panel controller ready: concurrent-inner=" + dualStateId;
+                : "Flip panel controller ready: concurrent-inner=" + dualStateId + "; closed=" + closedStateId;
         applyDesiredMode();
     }
 
     private void applyDesiredMode() {
-        final boolean dual;
-        synchronized (lock) { dual = enabled && desiredMode == FlipPanelTransitionPolicy.DUAL; }
-        if (dual == ownsOverride) return;
-        if (!dual) {
-            releaseOwned();
+        final int target;
+        synchronized (lock) { target = enabled ? desiredMode : FlipPanelTransitionPolicy.AUTO; }
+        handler.removeCallbacks(settleClosed);
+        int id = target == FlipPanelTransitionPolicy.DUAL ? dualStateId
+                : target == FlipPanelTransitionPolicy.CLOSED && ownsOverride ? closedStateId : -1;
+        if (id < 0) {
+            if (ownsOverride) releaseOwned();
             return;
         }
-        if (!initialized || dualStateId < 0 || externalOverride) return;
+        if (!initialized || externalOverride || (ownsOverride && appliedId == id)) return;
         try {
             // Record ownership first, so a kill right after the request is still recoverable.
-            Files.write(MARKER.toPath(), Integer.toString(dualStateId).getBytes(StandardCharsets.UTF_8));
+            Files.write(MARKER.toPath(), Integer.toString(id).getBytes(StandardCharsets.UTF_8));
         } catch (IOException error) {
-            status = "Dual-panel request skipped; recovery marker unavailable: " + error.getMessage();
+            status = "Panel request skipped; recovery marker unavailable: " + error.getMessage();
+            if (ownsOverride) releaseOwned();
             return;
         }
-        CommandResult request = run("cmd", "device_state", "state", Integer.toString(dualStateId));
+        CommandResult request = run("cmd", "device_state", "state", Integer.toString(id));
         // A timed-out command may still have taken effect; treat it as owned so it is reset.
-        ownsOverride = request.ok() || request.exitCode == CommandResult.TIMEOUT;
-        if (ownsOverride) {
-            status = "Both Flip panels requested ON (state " + dualStateId + ")";
+        if (request.ok() || request.exitCode == CommandResult.TIMEOUT) {
+            ownsOverride = true;
+            appliedId = id;
+            status = (target == FlipPanelTransitionPolicy.DUAL ? "Both Flip panels" : "Cover panel")
+                    + " requested ON (state " + id + ")";
+            if (target == FlipPanelTransitionPolicy.CLOSED) {
+                settleChecks = 0;
+                handler.postDelayed(settleClosed, 1_000L);
+            }
         } else {
-            MARKER.delete();
             status = "Flip panel state request failed: " + request.summary();
+            if (ownsOverride) releaseOwned(); else MARKER.delete();
         }
+    }
+
+    /** Once the real hinge posture is also CLOSED, dropping the override changes nothing visible. */
+    private void settleClosed() {
+        CommandResult policy = run("cmd", "device_state", "state");
+        boolean settled = policy.ok() && baseState(policy.output) == closedStateId;
+        if (!settled && ++settleChecks < 5) {
+            handler.postDelayed(settleClosed, 1_000L);
+            return;
+        }
+        synchronized (lock) {
+            if (desiredMode != FlipPanelTransitionPolicy.CLOSED) return;
+            desiredMode = FlipPanelTransitionPolicy.AUTO;
+        }
+        applyDesiredMode();
+    }
+
+    /** A phone parked half-open should not keep two screens lit. */
+    private void idleRelease() {
+        synchronized (lock) {
+            if (desiredMode != FlipPanelTransitionPolicy.DUAL) return;
+            desiredMode = FlipPanelTransitionPolicy.AUTO;
+            idle = true;
+        }
+        applyDesiredMode();
     }
 
     private void releaseOwned() {
         CommandResult reset = run("cmd", "device_state", "state", "reset");
         if (reset.ok()) {
             ownsOverride = false;
+            appliedId = -1;
             MARKER.delete();
             status = "Flip panel override released; One UI manages both screens";
         } else {
@@ -191,6 +244,17 @@ public final class FlipPanelStateController {
     static int activeOverride(String text) {
         Matcher matcher = ACTIVE_OVERRIDE.matcher(text);
         return matcher.find() ? Integer.parseInt(matcher.group(1)) : -1;
+    }
+
+    static int baseState(String text) {
+        Matcher matcher = BASE_STATE.matcher(text);
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : -1;
+    }
+
+    static int findState(String text, String exactName) {
+        Matcher matcher = STATE.matcher(text);
+        while (matcher.find()) if (exactName.equals(matcher.group(2))) return Integer.parseInt(matcher.group(1));
+        return -1;
     }
 
     static int findDualState(String text) {

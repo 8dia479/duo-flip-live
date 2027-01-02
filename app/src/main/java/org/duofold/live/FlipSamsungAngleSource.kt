@@ -51,6 +51,7 @@ internal class FlipSamsungAngleSource(
     private var startedAtMs = 0L
     private var lastStatusAtMs = 0L
     private var lastDiagnostics = ""
+    private var lastPanelState = ""
     private var reconnectAttempt = 0
     private var consecutiveReadFailures = 0
     @Volatile private var pendingPanelAngle = Float.NaN
@@ -125,6 +126,10 @@ internal class FlipSamsungAngleSource(
             val diagnostics = buildString {
                 append(result.getString("recentLines").orEmpty())
                 val panelState = result.getString("panelState").orEmpty()
+                if (panelState != lastPanelState) {
+                    lastPanelState = panelState
+                    RecoveryLog.add("Flip panel: $panelState")
+                }
                 if (panelState.isNotBlank()) {
                     if (isNotEmpty()) append('\n')
                     append("Panel state: ").append(panelState)
@@ -366,10 +371,10 @@ internal class FlipSamsungAngleSource(
         /** Started sources in this process; main thread only. */
         val users = HashSet<FlipSamsungAngleSource>()
         const val TAG = "DuoFlipHinge"
-        const val POLL_INTERVAL_MS = 40L
+        const val POLL_INTERVAL_MS = 20L
         const val BIND_TIMEOUT_MS = 10_000L
         const val NO_LOG_NOTICE_MS = 3_000L
         const val STATUS_INTERVAL_MS = 1_000L
-        const val MAX_READ_FAILURES = 4
+        const val MAX_READ_FAILURES = 8
     }
 }

@@ -73,4 +73,23 @@ class FlipSamsungHingeEstimatorTest {
         estimator.add(130f, 3_050_000_000L, FlipSensorHalParser.SOURCE_FOLDING)
         assertEquals(45f, estimator.estimate(3_100_000_000L), 0f)
     }
+
+    @Test fun frameByFrameEstimateGlidesBetweenTenDegreeSamples() {
+        val estimator = FlipSamsungHingeEstimator()
+        val frame = 8_333_333L
+        var previous = Float.NaN
+        var largest = 0f
+        var nextSample = 0
+        for (i in 0 until 200) {
+            val now = 1_000_000_000L + i * frame
+            while (nextSample <= 17 && 1_000_000_000L + nextSample * 111_111_111L <= now) {
+                estimator.add(180f - 10f * nextSample, 1_000_000_000L + nextSample * 111_111_111L, FlipSensorHalParser.SOURCE_FOLDING)
+                nextSample++
+            }
+            val value = estimator.estimate(now)
+            if (i > 40 && previous.isFinite()) largest = maxOf(largest, kotlin.math.abs(value - previous))
+            previous = value
+        }
+        assertTrue("frame jump of $largest degrees", largest < 3f)
+    }
 }

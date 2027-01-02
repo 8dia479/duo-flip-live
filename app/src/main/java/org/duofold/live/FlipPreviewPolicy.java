@@ -25,11 +25,12 @@ public final class FlipPreviewPolicy {
  public static boolean singlePanelFallback(boolean inner, int width, int height) {
   return inner && width > 0 && height > 0 && width / (float) height < 0.7f;
  }
- /** Cover hinge edge in quarter turns: display rotation plus a user-calibrated offset,
-  * because the panel's mounting angle is not reported by any public API. */
- public static int coverShaderRotation(int displayRotation, int quarterTurns) {
-  if (displayRotation < 0 || displayRotation > 3) throw new IllegalArgumentException("Invalid rotation");
-  return Math.floorMod(displayRotation + quarterTurns, 4);
+ /** The closed cover reads upright with its hinge along the top, so the far edge is the bottom.
+  * The offset is a manual correction in quarter turns. */
+ public static int coverShaderRotation(int quarterTurns) { return Math.floorMod(3 + quarterTurns, 4); }
+ /** Clockwise quarter turns that make content drawn for {@code current} read like {@code upright}. */
+ public static int contentTurns(int upright, int current) {
+  return upright < 0 || upright > 3 ? 0 : Math.floorMod(upright - current, 4);
  }
  /** Sensor events use elapsed-realtime nanoseconds. Never accept out-of-order samples. */
  public static final class Samples {

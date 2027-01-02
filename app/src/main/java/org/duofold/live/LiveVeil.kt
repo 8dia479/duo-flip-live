@@ -37,17 +37,18 @@ internal fun DuoLiveShade(host: StandaloneFoldHost, intensity: Float, innerPanel
     val configuredSmoothingMs=FrameSmoothing.sanitize(LocalContext.current.getSharedPreferences("standalone",0).getFloat("smoothing_ms",FrameSmoothing.DEFAULT_MS))
     // Flip's physical handoff needs a responsive single-vsync interpolation, not the
     // Fold-oriented 120ms easing which visibly trails a fast clamshell movement.
-    val smoothingMs=if(flipMode)minOf(configuredSmoothingMs,FrameSmoothing.FAST_MS) else configuredSmoothingMs
+    val smoothingMs=if(!flipMode)configuredSmoothingMs else if(LiveAngles.coarseSensor)FrameSmoothing.SMOOTH_MS
+        else minOf(configuredSmoothingMs,FrameSmoothing.FAST_MS)
     val currentView=LocalView.current
     val displayId=currentView.display?.displayId ?: 0
     val displayRotation=currentView.display?.rotation ?: Surface.ROTATION_0
     val rotation=if(flipMode) {
         if(expanded) FlipPreviewPolicy.liveShaderRotation(displayRotation)
-        else FlipPreviewPolicy.coverShaderRotation(displayRotation,plainPrefs.getInt("flip_cover_turns",0))
+        else FlipPreviewPolicy.coverShaderRotation(plainPrefs.getInt("flip_cover_effect_turns",0))
     } else displayRotation
     val hinge=LocalHinge.current
     LaunchedEffect(flipMode,expanded,displayId,displayRotation,rotation) {
-        if(flipMode) RecoveryLog.add("FLIP_RENDER_TARGET panel="+(if(expanded) "inner" else "cover")+"; display="+displayId+"; displayRotation="+displayRotation+"; shaderRotation="+rotation)
+        if(flipMode) RecoveryLog.add("FLIP_RENDER_TARGET panel="+(if(expanded) "inner" else "cover")+"; display="+displayId+"; displayRotation="+displayRotation+"; shaderRotation="+rotation+"; contentTurns="+(if(expanded) 0 else FlipCoverOrientation.turns(currentView.context,currentView.display)))
     }
     val latestExpanded by rememberUpdatedState(expanded)
     val lifecycle=LocalLifecycleOwner.current.lifecycle

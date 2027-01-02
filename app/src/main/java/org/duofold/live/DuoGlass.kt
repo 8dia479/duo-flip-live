@@ -242,7 +242,7 @@ internal object DuoGlassShader {
   AndroidView(factory={PreparedGlassHost(it)},modifier=Modifier.fillMaxSize(),update={it.alpha=renderAlpha;it.configure(frame,amount,intensity,inner,rotation,angle)})
   return
  }
- AndroidView(factory={FrostSurface(it,reflectedCover=reflectedCover,previewFlip=flipMode)},modifier=effectModifier,update={it.alpha=renderAlpha;it.configure(frame,amount,intensity,inner,rotation,frozenFrame!=null,angle,opaqueContent,if(liveFrame!=null)IncomingGhostDiagnostic.mode else 0)})
+ AndroidView(factory={FrostSurface(it,reflectedCover=reflectedCover,previewFlip=flipMode)},modifier=effectModifier,update={it.alpha=if(flipMode && !inner && FlipCoverOrientation.turns(it.context,it.display)!=0)1f else renderAlpha;it.configure(frame,amount,intensity,inner,rotation,frozenFrame!=null,angle,opaqueContent,if(liveFrame!=null)IncomingGhostDiagnostic.mode else 0)})
 }
 internal class FrostSurface(context:Context,private val preview:Boolean=false,private val reflectedCover:Boolean=false,private val previewFlip:Boolean=false):SurfaceView(context),SurfaceHolder.Callback {
  private val projectedBlur=ProjectedSystemGlassBlur(context)
@@ -308,6 +308,14 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    try{recorded.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)}finally{aaNode.endRecording()}
    canvas.drawRenderNode(aaNode)
   }catch(e:Exception){RecoveryLog.add("Edge AA fallback to lightweight: ${e.javaClass.simpleName}: ${e.message}");canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)}
+ }
+ /** Redraw a sideways second-display cover upright: opaque, and scaled to hide the near-square gap. */
+ private fun turnCover(canvas:Canvas,turns:Int){
+  canvas.drawColor(Color.BLACK)
+  val w=width.toFloat();val h=height.toFloat()
+  canvas.translate(w/2f,h/2f);canvas.rotate(90f*turns)
+  if(turns%2==1){val fill=maxOf(w/h,h/w);canvas.scale(fill,fill)}
+  canvas.translate(-w/2f,-h/2f)
  }
  private var bitmap:Bitmap?=null
  private var lastGoodFlipFrame:GlassFrame?=null
@@ -511,6 +519,14 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      frame?.let{cover->if(PreviewExpansionPolicy.fresh(cover.stamp,SystemClock.elapsedRealtime()))canvas.drawBitmap(cover.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),basePaint)}
     }
     if(preview && frame!=null)canvas.drawBitmap(frame!!.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),null)
+    val coverTurns=if(previewFlip && !preview && !inner && windowCanvas==null)FlipCoverOrientation.turns(context,display) else 0
+    // The turned image replaces the sideways one, so it must also be there at rest and between captures.
+    // Never over the keyguard, and never an image from an earlier fold.
+    val turnedFrame=if(coverTurns==0 || keyguardLocked)null else (frame ?: lastGoodFlipFrame)?.takeIf{it.displayId==display?.displayId && it.rotation==captureRotation() && SystemClock.elapsedRealtime()-it.stamp<10_000L}
+    if(turnedFrame!=null){
+     turnCover(canvas,coverTurns)
+     canvas.drawBitmap(turnedFrame.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),basePaint)
+    }
     if(amount<=.003f || (!preview && ((!previewFlip && !angleFresh()) || !LiveAngles.effectAllowed || (!inner && targetAngle<=0f && !previewFlip)))){
      paintedEffect=false;fallback("")
      endpoint=!preview && inner && angleFresh() && LiveAngles.effectAllowed && targetAngle.isFinite() && targetAngle>=FoldThreshold.sanitize(openThreshold)
@@ -611,7 +627,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      shader.setFloatUniform("windowReveal",if(quality.getBoolean("window_reveal_v2",true))1f else 0f)
      shader.setFloatUniform("reflectedCover",if(reflectedCover)1f else 0f)
      shader.setFloatUniform("seamOffset",RenderQuality.seam(quality.getFloat("seam_offset",.07f)))
-     shader.setFloatUniform("opaqueContent",if(opaqueContent)1f else 0f)
+     shader.setFloatUniform("opaqueContent",if(opaqueContent || coverTurns!=0)1f else 0f)
      shader.setFloatUniform("texSize",f.bitmap.width.toFloat(),f.bitmap.height.toFloat())
      shader.setFloatUniform("origin",if(fallback)width-ew else 0f,if(fallback)(height-eh)/2f else 0f)
      shader.setFloatUniform("sampleScale",if(projectedCover)width/ew else 1f,if(projectedCover)height/eh else 1f)

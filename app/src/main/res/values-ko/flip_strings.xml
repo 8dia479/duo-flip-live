@@ -249,6 +249,6 @@
  <string name="flip_cover_turns">커버 효과 방향 · %1$d°</string>
  <string name="flip_cover_turns_note">접은 상태에서 커버 효과가 옆이나 반대로 움직이면, 힌지 쪽에서 시작할 때까지 돌리세요.</string>
  <string name="flip_cover_turns_button">90° 돌리기</string>
- <string name="flip_dual_panels">접는 동안 두 화면 모두 켜기(실험)</string>
- <string name="flip_dual_panels_note">끄는 것을 권장합니다. 켜면 약 6°~165° 구간에서 시스템 화면 상태를 강제로 바꿔 배터리를 더 쓰고, 커버 화면이 돌아가 보일 수 있습니다.</string>
+ <string name="flip_dual_panels">접는 동안 두 화면 모두 켜기</string>
+ <string name="flip_dual_panels_note">완전히 닫기 전에 커버 화면이 보이려면 필요합니다. 힌지가 움직이는 동안 배터리를 조금 더 쓰며, 8초 동안 움직임이 없으면 One UI 기본 동작으로 돌아갑니다.</string>
 </resources>

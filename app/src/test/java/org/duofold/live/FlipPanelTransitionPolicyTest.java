@@ -6,6 +6,7 @@ import static org.junit.Assert.*;
 public class FlipPanelTransitionPolicyTest {
     private static final int AUTO = FlipPanelTransitionPolicy.AUTO;
     private static final int DUAL = FlipPanelTransitionPolicy.DUAL;
+    private static final int CLOSED = FlipPanelTransitionPolicy.CLOSED;
 
     private static int sweep(int mode, float... angles) {
         for (float angle : angles) mode = FlipPanelTransitionPolicy.next(mode, angle);
@@ -19,7 +20,10 @@ public class FlipPanelTransitionPolicyTest {
 
     @Test public void restingEndpointsReleaseEvenWhenSensorStopsShort() {
         assertEquals(AUTO, sweep(AUTO, 90f, 150f, 176f));
-        assertEquals(AUTO, sweep(AUTO, 90f, 30f, 2.5f));
+        assertEquals(CLOSED, sweep(AUTO, 90f, 30f, 2.5f));
+        assertEquals(AUTO, sweep(AUTO, 2.5f, 0f));
+        assertEquals(DUAL, sweep(CLOSED, 0f, 5f, 8f));
+        assertEquals(AUTO, sweep(CLOSED, 180f));
         assertEquals(AUTO, sweep(AUTO, 176f, 178f));
     }
 
@@ -38,6 +42,7 @@ public class FlipPanelTransitionPolicyTest {
     @Test public void overrideAndStateOutputIsParsed() {
         assertEquals(4, FlipPanelStateController.activeOverride("Committed state: 4\nBase state: 0\nOverride state: 4"));
         assertEquals(4, FlipPanelStateController.activeOverride("Override state: DeviceState{identifier=4, name='X'}"));
+        assertEquals(0, FlipPanelStateController.baseState("Committed state: 4\nBase state: 0\nOverride state: 4"));
         assertEquals(-1, FlipPanelStateController.activeOverride("Committed state: 0\nBase state: 0"));
         assertEquals(5, FlipPanelStateController.findDualState(
                 "DeviceState{identifier=0, name='CLOSED'}\nDeviceState{identifier=5, name='CONCURRENT_INNER_DEFAULT'}"));
