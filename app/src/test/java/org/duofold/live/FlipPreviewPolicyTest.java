@@ -61,9 +61,9 @@ public class FlipPreviewPolicyTest {
  @Test public void sidewaysCoverContentIsTurnedBackUpright() {
   assertEquals(0,FlipPreviewPolicy.contentTurns(-1,1,0));
   assertEquals(2,FlipPreviewPolicy.contentTurns(-1,1,2));
-  assertEquals(1,FlipPreviewPolicy.contentTurns(1,0,0));
-  assertEquals(3,FlipPreviewPolicy.contentTurns(1,0,2));
-  assertEquals(1,FlipPreviewPolicy.contentTurns(0,1,2));
+  assertEquals(3,FlipPreviewPolicy.contentTurns(1,0,0));
+  assertEquals(1,FlipPreviewPolicy.contentTurns(3,0,0));
+  for(int upright=0;upright<4;upright++)assertEquals("unfolding starts upright",0,FlipPreviewPolicy.contentTurns(upright,upright,0));
  }
  @Test(expected=IllegalArgumentException.class) public void invalidRotationRejected(){FlipPreviewPolicy.shaderRotation(-1);}
 }

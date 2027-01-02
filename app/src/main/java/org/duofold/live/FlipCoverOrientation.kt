@@ -10,8 +10,8 @@ import android.view.Display
  */
 internal object FlipCoverOrientation {
     private const val KEY = "flip_cover_upright_rotation"
-    const val USER_KEY = "flip_cover_screen_turns"
-    const val DEFAULT_TURNS = 2
+    const val USER_KEY = "flip_cover_screen_offset"
+    const val DEFAULT_TURNS = 0
 
     fun isCover(display: Display): Boolean {
         val mode = display.mode

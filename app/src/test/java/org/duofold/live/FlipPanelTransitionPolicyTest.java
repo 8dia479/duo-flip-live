@@ -20,9 +20,9 @@ public class FlipPanelTransitionPolicyTest {
 
     @Test public void restingEndpointsReleaseEvenWhenSensorStopsShort() {
         assertEquals(AUTO, sweep(AUTO, 90f, 150f, 176f));
-        assertEquals(CLOSED, sweep(AUTO, 90f, 30f, 2.5f));
+        assertEquals(CLOSED, sweep(AUTO, 90f, 30f, 7.5f));
         assertEquals(AUTO, sweep(AUTO, 2.5f, 0f));
-        assertEquals(DUAL, sweep(CLOSED, 0f, 5f, 8f));
+        assertEquals(DUAL, sweep(CLOSED, 0f, 12f, 15f));
         assertEquals(AUTO, sweep(CLOSED, 180f));
         assertEquals(AUTO, sweep(AUTO, 176f, 178f));
     }
@@ -30,8 +30,8 @@ public class FlipPanelTransitionPolicyTest {
     @Test public void hysteresisPreventsChatterAroundTheEndpoints() {
         assertEquals(DUAL, sweep(DUAL, 170f));
         assertEquals(AUTO, sweep(AUTO, 170f));
-        assertEquals(DUAL, sweep(DUAL, 4f));
-        assertEquals(AUTO, sweep(AUTO, 4f));
+        assertEquals(DUAL, sweep(DUAL, 9f));
+        assertEquals(AUTO, sweep(AUTO, 9f));
     }
 
     @Test public void invalidSamplesDoNotChangeTheCurrentState() {

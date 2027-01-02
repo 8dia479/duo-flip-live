@@ -29,9 +29,10 @@ public final class FlipPreviewPolicy {
   * The offset is a manual correction in quarter turns. */
  public static int coverShaderRotation(int quarterTurns) { return Math.floorMod(3 + quarterTurns, 4); }
  /** Clockwise quarter turns for the second-display cover image: the learned mounting difference
-  * plus the user's choice. Two extra turns read upright on a tested Flip 6. */
+  * plus the user's choice. The sign follows Flip 6 device reports: folding starts a quarter turn
+  * off, while unfolding already starts upright and must not be turned at all. */
  public static int contentTurns(int upright, int current, int userTurns) {
-  return Math.floorMod((upright < 0 || upright > 3 ? 0 : upright - current) + userTurns, 4);
+  return Math.floorMod((upright < 0 || upright > 3 ? 0 : current - upright) + userTurns, 4);
  }
  /** Sensor events use elapsed-realtime nanoseconds. Never accept out-of-order samples. */
  public static final class Samples {

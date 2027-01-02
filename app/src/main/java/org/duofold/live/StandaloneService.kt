@@ -113,9 +113,17 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         else if(i.action==Intent.ACTION_USER_PRESENT){
             flipPanelHandoffPending=false
             // Recreate the composition after unlock: old window IDs and stopped frame clocks are invalid.
-            handler.postDelayed({if(instance===this@StandaloneService && settings().getBoolean("enabled",false)){restart();RecoveryLog.add("Overlay rebuilt after unlock")}},150)
+            rebuildAfterUnlock()
         } else {updateDisplay();resumeIfUsable()}
     }}
+    /** On a Flip the unlock usually lands mid-unfold, so wait for the running effect to finish. */
+    private fun rebuildAfterUnlock(){
+        handler.postDelayed({
+            if(instance!==this@StandaloneService || !settings().getBoolean("enabled",false))return@postDelayed
+            if(DeviceCompatibility.isFlip6(Build.MODEL) && LiveAngles.effectFresh()){rebuildAfterUnlock();return@postDelayed}
+            restart();RecoveryLog.add("Overlay rebuilt after unlock")
+        },150)
+    }
     private fun settleFlipPanelScreenOff(attempt:Int){
         handler.postDelayed({
             if(instance!==this@StandaloneService)return@postDelayed
@@ -343,7 +351,7 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         val flipLiveRetention=DeviceCompatibility.isFlip6(Build.MODEL) &&
             !settings().getBoolean("dual",false) && !settings().getBoolean("debug_mode",false) &&
             settings().getString("animation_mode",AnimationModePolicy.DEFAULT)==AnimationModePolicy.DEFAULT &&
-            LiveAngles.effectFresh() && LiveAngles.effectAllowed
+            LiveAngles.effectAllowed // Unfolding swaps panels before the first angle arrives; rebuilding then loses the effect.
         val liveRetention=if(DeviceCompatibility.isFlip6(Build.MODEL))flipLiveRetention else LiveHostRetentionPolicy.eligible(
             settings().getBoolean("dual",false),settings().getBoolean("debug_mode",false),
             settings().getString("animation_mode",AnimationModePolicy.DEFAULT)==AnimationModePolicy.DEFAULT,

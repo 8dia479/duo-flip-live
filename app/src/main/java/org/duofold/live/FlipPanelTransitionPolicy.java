@@ -8,9 +8,9 @@ public final class FlipPanelTransitionPolicy {
     public static final int CLOSED = 2;
 
     // Release well inside each endpoint: a resting hinge may never report exactly 0 or 180.
-    private static final float ENGAGE_ABOVE = 6f;
+    private static final float ENGAGE_ABOVE = 14f;
     private static final float ENGAGE_BELOW = 165f;
-    private static final float CLOSED_AT = 3f;
+    private static final float CLOSED_AT = 8f;
     private static final float RELEASE_OPEN_AT = 172f;
 
     private FlipPanelTransitionPolicy() {}

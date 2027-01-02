@@ -317,6 +317,15 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   if(turns%2==1){val fill=maxOf(w/h,h/w);canvas.scale(fill,fill)}
   canvas.translate(-w/2f,-h/2f)
  }
+ /** Duo's hinge shading needs no screen content, so it also works over the keyguard. */
+ private fun drawFlipShade(canvas:Canvas){
+  val horizontal=rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_270
+  val reversed=rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_180
+  val colors=IntArray(65){i->var x=i/64f;if(reversed)x=1f-x;Color.argb((255*DuoShadeCurve.alpha(amount,if(inner)1f-2f*x else x,intensity)).toInt(),0,0,0)}
+  paint.shader=LinearGradient(0f,0f,if(horizontal)0f else width.toFloat(),if(horizontal)height.toFloat() else 0f,colors,null,Shader.TileMode.CLAMP)
+  canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+  paint.shader=null
+ }
  private var bitmap:Bitmap?=null
  private var lastGoodFlipFrame:GlassFrame?=null
  private var classic=false
@@ -565,6 +574,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      applyRegionalBlur=true
      systemDraw=true;fallback("")
      if(liveValid)rendered=live
+     if(previewFlip && keyguardLocked)drawFlipShade(canvas)
      // Transparent buffer lets the compositor blur underlying app content.
      // Valid capture remains required by the existing handoff readiness protocol.
      return@runCatching
@@ -576,9 +586,10 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     val fresh=liveValid || cachedFlipFrame!=null || bridge!=null
     val shader=program
     if(previewFlip && rendering=="normal" && (f==null || shader==null)){
-     // A line-only procedural substitute is not the Duo fold projection.
-     // Keep the layer transparent until a valid same-panel capture is ready.
-     fallback(if(shader==null)"shader unavailable; waiting for renderer" else "capture unavailable; waiting for same-panel frame")
+     // Without a capture (lock screen, protected app, first frame) keep the fold visible
+     // through the reference shading alone; projection resumes with the next valid frame.
+     drawFlipShade(canvas)
+     fallback(if(shader==null)"shader unavailable; waiting for renderer" else "capture unavailable; shading only")
      return@runCatching
     }
     if(fresh && shader!=null && f!=null){

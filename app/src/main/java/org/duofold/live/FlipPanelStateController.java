@@ -25,6 +25,8 @@ public final class FlipPanelStateController {
     private static final File MARKER = new File("/data/local/tmp/duo_flip_panel_override");
     private static final long COMMAND_TIMEOUT_MS = 1_200L;
     private static final long IDLE_RELEASE_MS = 8_000L;
+    private static final long SETTLE_MS = 400L;
+    private static final float CHECK_CLOSED_BELOW = 35f;
 
     private final Object lock = new Object();
     private Handler handler;
@@ -33,6 +35,8 @@ public final class FlipPanelStateController {
     private boolean idle;
     /** The lid just left the closed position; near-zero angles must not cancel the request. */
     private boolean opening;
+    private boolean closing;
+    private boolean checkingClosed;
     private float movedAngle = Float.NaN;
     // Handler thread only.
     private boolean initialized;
@@ -48,6 +52,7 @@ public final class FlipPanelStateController {
     private final Runnable applyLatest = this::applyDesiredMode;
     private final Runnable settleClosed = this::settleClosed;
     private final Runnable idleRelease = this::idleRelease;
+    private final Runnable checkClosed = this::checkClosed;
 
     /** Release an override left by a killed Duo process, whether or not control is enabled. */
     public void recover() {
@@ -73,12 +78,17 @@ public final class FlipPanelStateController {
             if (lidClosed || angle > 6f) opening = false;
             if (opening) return;
             if (!Float.isFinite(movedAngle) || Math.abs(angle - movedAngle) >= 3f) {
+                closing = Float.isFinite(movedAngle) && angle < movedAngle;
                 movedAngle = angle;
                 idle = false;
                 handler.removeCallbacks(idleRelease);
                 handler.postDelayed(idleRelease, IDLE_RELEASE_MS);
             }
             if (idle) return;
+            if (desiredMode == FlipPanelTransitionPolicy.DUAL && closing && angle <= CHECK_CLOSED_BELOW && !checkingClosed) {
+                checkingClosed = true;
+                handler.post(checkClosed);
+            }
             int next = FlipPanelTransitionPolicy.next(desiredMode, angle);
             if (next == desiredMode) return;
             desiredMode = next;
@@ -92,6 +102,8 @@ public final class FlipPanelStateController {
         synchronized (lock) {
             if (!enabled || handler == null) return;
             opening = true;
+            closing = false;
+            movedAngle = Float.NaN;
             idle = false;
             wakePending = true;
             desiredMode = FlipPanelTransitionPolicy.DUAL;
@@ -189,7 +201,7 @@ public final class FlipPanelStateController {
             wakePending = false;
             if (target == FlipPanelTransitionPolicy.CLOSED) {
                 settleChecks = 0;
-                handler.postDelayed(settleClosed, 1_000L);
+                handler.postDelayed(settleClosed, SETTLE_MS);
             }
         } else {
             status = "Flip panel state request failed: " + request.summary();
@@ -201,13 +213,41 @@ public final class FlipPanelStateController {
     private void settleClosed() {
         CommandResult policy = run("cmd", "device_state", "state");
         boolean settled = policy.ok() && baseState(policy.output) == closedStateId;
-        if (!settled && ++settleChecks < 5) {
-            handler.postDelayed(settleClosed, 1_000L);
+        if (!settled && ++settleChecks < 10) {
+            handler.postDelayed(settleClosed, SETTLE_MS);
             return;
         }
         synchronized (lock) {
             if (desiredMode != FlipPanelTransitionPolicy.CLOSED) return;
             desiredMode = FlipPanelTransitionPolicy.AUTO;
+        }
+        applyDesiredMode();
+    }
+
+    /**
+     * The last angle sample can stop short of zero. While both panels are forced on, a closed phone
+     * shows only Duo's picture of the cover and ignores touch, so ask the system for its own posture.
+     */
+    private void checkClosed() {
+        synchronized (lock) {
+            if (!closing || opening || desiredMode != FlipPanelTransitionPolicy.DUAL) {
+                checkingClosed = false;
+                return;
+            }
+        }
+        CommandResult policy = run("cmd", "device_state", "state");
+        boolean closed = policy.ok() && closedStateId >= 0 && baseState(policy.output) == closedStateId;
+        synchronized (lock) {
+            if (!closing || opening || desiredMode != FlipPanelTransitionPolicy.DUAL) {
+                checkingClosed = false;
+                return;
+            }
+            if (!closed) {
+                handler.postDelayed(checkClosed, 150L);
+                return;
+            }
+            checkingClosed = false;
+            desiredMode = FlipPanelTransitionPolicy.CLOSED;
         }
         applyDesiredMode();
     }
