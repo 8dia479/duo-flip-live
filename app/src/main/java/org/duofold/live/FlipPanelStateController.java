@@ -31,6 +31,8 @@ public final class FlipPanelStateController {
     private boolean enabled;
     private int desiredMode = FlipPanelTransitionPolicy.AUTO;
     private boolean idle;
+    /** The lid just left the closed position; near-zero angles must not cancel the request. */
+    private boolean opening;
     private float movedAngle = Float.NaN;
     // Handler thread only.
     private boolean initialized;
@@ -40,6 +42,7 @@ public final class FlipPanelStateController {
     private int closedStateId = -1;
     private int appliedId = -1;
     private int settleChecks;
+    private volatile boolean wakePending;
     private volatile String status = "Flip dual-panel control off; One UI manages both screens";
 
     private final Runnable applyLatest = this::applyDesiredMode;
@@ -64,9 +67,11 @@ public final class FlipPanelStateController {
     }
 
     /** Called for each accepted angle sample. Work is coalesced off the sensor thread. */
-    public void update(float angle) {
+    public void update(float angle, boolean lidClosed) {
         synchronized (lock) {
             if (!enabled || handler == null) return;
+            if (lidClosed || angle > 6f) opening = false;
+            if (opening) return;
             if (!Float.isFinite(movedAngle) || Math.abs(angle - movedAngle) >= 3f) {
                 movedAngle = angle;
                 idle = false;
@@ -77,6 +82,21 @@ public final class FlipPanelStateController {
             int next = FlipPanelTransitionPolicy.next(desiredMode, angle);
             if (next == desiredMode) return;
             desiredMode = next;
+            handler.removeCallbacks(applyLatest);
+            handler.post(applyLatest);
+        }
+    }
+
+    /** Earliest sign of unfolding: light the inner panel now instead of at the first angle sample. */
+    public void opening() {
+        synchronized (lock) {
+            if (!enabled || handler == null) return;
+            opening = true;
+            idle = false;
+            wakePending = true;
+            desiredMode = FlipPanelTransitionPolicy.DUAL;
+            handler.removeCallbacks(idleRelease);
+            handler.postDelayed(idleRelease, IDLE_RELEASE_MS);
             handler.removeCallbacks(applyLatest);
             handler.post(applyLatest);
         }
@@ -164,6 +184,9 @@ public final class FlipPanelStateController {
             appliedId = id;
             status = (target == FlipPanelTransitionPolicy.DUAL ? "Both Flip panels" : "Cover panel")
                     + " requested ON (state " + id + ")";
+            // One UI wakes the phone when its own posture opens; an override can pre-empt that.
+            if (target == FlipPanelTransitionPolicy.DUAL && wakePending) run("cmd", "input", "keyevent", "224");
+            wakePending = false;
             if (target == FlipPanelTransitionPolicy.CLOSED) {
                 settleChecks = 0;
                 handler.postDelayed(settleClosed, 1_000L);
@@ -195,6 +218,7 @@ public final class FlipPanelStateController {
             if (desiredMode != FlipPanelTransitionPolicy.DUAL) return;
             desiredMode = FlipPanelTransitionPolicy.AUTO;
             idle = true;
+            opening = false;
         }
         applyDesiredMode();
     }

@@ -67,6 +67,13 @@ public final class FlipSensorHalParser {
         return null;
     }
 
+    /** Samsung's Hall transition 1 -> 0: the lid has just left the closed position. */
+    public static boolean isOpening(String line) {
+        if (line == null) return false;
+        Matcher mode = DEVICE_MODE.matcher(line);
+        return mode.find() && "0".equals(mode.group(1));
+    }
+
     private static Sample make(String valueText, String timestampText, int source) {
         try {
             float value = Float.parseFloat(valueText);

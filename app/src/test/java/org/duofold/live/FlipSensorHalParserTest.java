@@ -81,4 +81,11 @@ public class FlipSensorHalParserTest {
                 FlipSensorHalParser.logcatEpochMillis("1750000123.000 100 100 I sensors-hal: message"));
         assertEquals(-1L, FlipSensorHalParser.logcatEpochMillis("I sensors-hal: message"));
     }
+
+    @Test public void lidOpeningIsSeparateFromAngleSamples() {
+        assertTrue(FlipSensorHalParser.isOpening("sensors-hal: folding_angle device_mode(1 -> 0)"));
+        assertFalse(FlipSensorHalParser.isOpening("sensors-hal: folding_angle device_mode(0 -> 1)"));
+        assertFalse(FlipSensorHalParser.isOpening("sensors-hal: folding_angle ts=1 ns value 84/0"));
+        assertFalse(FlipSensorHalParser.isOpening(null));
+    }
 }

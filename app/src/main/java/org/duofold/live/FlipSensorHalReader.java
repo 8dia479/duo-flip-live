@@ -71,7 +71,7 @@ public final class FlipSensorHalReader extends Binder {
         if (code == CMD_UPDATE_PANEL_ANGLE) {
             float value = data.readFloat();
             if (Float.isFinite(value) && value >= 0f && value <= 180f) {
-                panelState.update(value);
+                panelState.update(value, false);
             }
             reply.writeNoException();
             return true;
@@ -152,12 +152,17 @@ public final class FlipSensorHalReader extends Binder {
                             lastLine = line;
                             if (recentLines.size() >= MAX_DIAGNOSTIC_LINES) recentLines.removeFirst();
                             recentLines.addLast(line);
-                            if (sample == null) continue;
+                            boolean opening = FlipSensorHalParser.isOpening(line);
+                            if (sample == null && !opening) continue;
 
                             long epochMs = FlipSensorHalParser.logcatEpochMillis(line);
                             long ageMs = epochMs < 0L ? 0L : System.currentTimeMillis() - epochMs;
                             if (ageMs < -100L || ageMs > 2000L) {
                                 staleLines++;
+                                continue;
+                            }
+                            if (opening) {
+                                panelState.opening();
                                 continue;
                             }
 
@@ -176,7 +181,7 @@ public final class FlipSensorHalReader extends Binder {
                             sequence++;
                             parsedLines++;
                             state = "receiving";
-                            panelState.update(sample.angle);
+                            panelState.update(sample.angle, sample.source == FlipSensorHalParser.SOURCE_SHUT);
                         }
                     }
                 }

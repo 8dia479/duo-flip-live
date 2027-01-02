@@ -250,4 +250,5 @@ Panel candidates are not confirmed identities.</string>
  <string name="flip_cover_turns_button">Turn 90°</string>
  <string name="flip_dual_panels">Keep both screens on while folding</string>
  <string name="flip_dual_panels_note">Needed for the cover screen to appear before the phone is fully closed. Uses a little more battery while the hinge moves; both screens return to One UI after 8 seconds without movement.</string>
+ <string name="flip_screen_turns">Cover screen direction while folding · %1$d°</string>
 </resources>

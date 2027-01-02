@@ -44,6 +44,7 @@ internal class FlipSamsungAngleSource(
     private var binder: IBinder? = null
     private var binding = false
     @Volatile private var active = false
+    @Volatile private var polling = true
     private var workerThread: HandlerThread? = null
     private var worker: Handler? = null
     private var lastSequence = 0L
@@ -110,7 +111,7 @@ internal class FlipSamsungAngleSource(
 
     private val poll = object : Runnable {
         override fun run() {
-            if (!active || binder == null) return
+            if (!active || !polling || binder == null) return
             val result = transact(FlipSensorHalReader.CMD_READ)
             if (result == null) {
                 consecutiveReadFailures++
@@ -177,6 +178,14 @@ internal class FlipSamsungAngleSource(
             }
             worker?.postDelayed(this, POLL_INTERVAL_MS)
         }
+    }
+
+    /** While the phone sleeps the shell-side reader keeps listening; only this app stops polling it. */
+    fun setPolling(value: Boolean) {
+        if (polling == value) return
+        polling = value
+        worker?.removeCallbacks(poll)
+        if (value) worker?.post(poll)
     }
 
     fun start() {

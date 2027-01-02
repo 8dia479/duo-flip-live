@@ -29,6 +29,7 @@ internal class Flip6LiveRuntime(context: Context) {
         override fun onSensorChanged(event: SensorEvent) {
             val raw = event.values.firstOrNull() ?: return
             if (!raw.isFinite() || raw !in 0f..180f) return
+            source?.setPolling(true)
             source?.updatePanelAngle(raw)
             val fine = grade.add(raw, event.timestamp)
             if (fine != reportedFine) {
@@ -120,6 +121,9 @@ internal class Flip6LiveRuntime(context: Context) {
         }
         RecoveryLog.add(LiveAngles.readerDiagnostics)
     }
+
+    /** Stay connected while asleep so unfolding is noticed at once. */
+    fun setAsleep(asleep: Boolean) { source?.setPolling(!asleep) }
 
     fun reconnectShizuku(reason: String) {
         source?.reconnectNow(reason)

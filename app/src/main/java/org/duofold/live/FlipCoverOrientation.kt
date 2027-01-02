@@ -10,6 +10,8 @@ import android.view.Display
  */
 internal object FlipCoverOrientation {
     private const val KEY = "flip_cover_upright_rotation"
+    const val USER_KEY = "flip_cover_screen_turns"
+    const val DEFAULT_TURNS = 2
 
     fun isCover(display: Display): Boolean {
         val mode = display.mode
@@ -26,10 +28,10 @@ internal object FlipCoverOrientation {
         RecoveryLog.add("Flip cover upright rotation learned: ${primary.rotation}")
     }
 
-    /** Clockwise quarter turns for the image on [display]; zero until an upright pose is known. */
+    /** Clockwise quarter turns for the image on [display]; the primary cover is already upright. */
     fun turns(context: Context, display: Display?): Int {
         if (display == null || display.displayId != 1) return 0
-        return FlipPreviewPolicy.contentTurns(
-            context.getSharedPreferences("standalone", 0).getInt(KEY, -1), display.rotation)
+        val prefs = context.getSharedPreferences("standalone", 0)
+        return FlipPreviewPolicy.contentTurns(prefs.getInt(KEY, -1), display.rotation, prefs.getInt(USER_KEY, DEFAULT_TURNS))
     }
 }

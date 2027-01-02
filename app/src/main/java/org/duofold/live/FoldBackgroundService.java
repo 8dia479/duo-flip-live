@@ -134,10 +134,11 @@ createNotificationChannel(this);}
   // Android reports the outgoing inner panel's transient SCREEN_OFF globally.
   if(!interactive&&!coverAwake&&now-asleepSince>=3000){
    if(angles!=null){angles.stop();angles=null;RecoveryLog.add("Reader suspended for screen-off");}
-   if(flip6&&flip6Runtime!=null)stopFlip6Runtime("Screen asleep — Flip 6 reader suspended");
+   if(flip6&&flip6Runtime!=null)flip6Runtime.setAsleep(true);
    LiveAngles.status="Screen asleep — reader suspended";
    main.postDelayed(this,30000);return;
   }
+  if(flip6&&flip6Runtime!=null)flip6Runtime.setAsleep(false);
   if(interactive&&!flip6)org.duofold.live.wallpaperlayer.WallpaperRestore.tick(FoldBackgroundService.this);
   if(!flip6&&RotationMigration.needed(FoldBackgroundService.this)){
    if(angles!=null){angles.stop();angles=null;}

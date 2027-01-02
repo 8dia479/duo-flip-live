@@ -251,4 +251,5 @@
  <string name="flip_cover_turns_button">90° 돌리기</string>
  <string name="flip_dual_panels">접는 동안 두 화면 모두 켜기</string>
  <string name="flip_dual_panels_note">완전히 닫기 전에 커버 화면이 보이려면 필요합니다. 힌지가 움직이는 동안 배터리를 조금 더 쓰며, 8초 동안 움직임이 없으면 One UI 기본 동작으로 돌아갑니다.</string>
+ <string name="flip_screen_turns">접는 동안 커버 화면 방향 · %1$d°</string>
 </resources>
