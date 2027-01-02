@@ -59,11 +59,17 @@ public class FlipPreviewPolicyTest {
   assertEquals(1,FlipPreviewPolicy.coverShaderRotation(2));
  }
  @Test public void sidewaysCoverContentIsTurnedBackUpright() {
-  assertEquals(2,FlipPreviewPolicy.contentTurns(true,0));
-  assertEquals(1,FlipPreviewPolicy.contentTurns(true,3));
+  // Device log: both panels on -> rotation 2, upside down for a folded phone.
+  assertEquals(2,FlipPreviewPolicy.contentTurns(2,0));
+  assertEquals(3,FlipPreviewPolicy.contentTurns(1,0));
+  assertEquals(1,FlipPreviewPolicy.contentTurns(3,0));
  }
- @Test public void normalClosedCoverIsNeverCoveredByATurnedImage() {
-  for(int user=0;user<4;user++)assertEquals(0,FlipPreviewPolicy.contentTurns(false,user));
+ @Test public void uprightCoverIsNeverCoveredByATurnedImage() {
+  for(int user=0;user<4;user++)assertEquals(0,FlipPreviewPolicy.contentTurns(0,user));
+ }
+ @Test public void uprightOrientationMatchesTheFlipCover() {
+  assertEquals(0,FlipPreviewPolicy.uprightOrientation(748,720));
+  assertEquals(1,FlipPreviewPolicy.uprightOrientation(720,748));
  }
  @Test public void unlockedContentNeverAppearsOverTheLockScreen() {
   assertFalse(FlipPreviewPolicy.frameAllowed(false,true));

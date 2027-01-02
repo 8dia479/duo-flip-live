@@ -28,10 +28,14 @@ public final class FlipPreviewPolicy {
  /** The closed cover reads upright with its hinge along the top, so the far edge is the bottom.
   * The offset is a manual correction in quarter turns. */
  public static int coverShaderRotation(int quarterTurns) { return Math.floorMod(3 + quarterTurns, 4); }
- /** Clockwise quarter turns for the cover image: half a turn plus the user's choice, and none at
-  * all unless both panels are being forced on. */
- public static int contentTurns(boolean dualApplied, int userTurns) {
-  return dualApplied ? Math.floorMod(2 + userTurns, 4) : 0;
+ /** Clockwise quarter turns for the cover image. Rotation 0 is upright on a folded Flip 6 and
+  * needs none; the user's choice only adjusts an image that has to be turned anyway. */
+ public static int contentTurns(int displayRotation, int userTurns) {
+  return displayRotation == 0 ? 0 : Math.floorMod(userTurns - displayRotation, 4);
+ }
+ /** ActivityInfo.SCREEN_ORIENTATION_* that keeps a display at rotation 0. */
+ public static int uprightOrientation(int naturalWidth, int naturalHeight) {
+  return naturalWidth > naturalHeight ? 0 : 1;
  }
  /** An image taken while unlocked must never appear over the lock screen. */
  public static boolean frameAllowed(boolean capturedLocked, boolean nowLocked) {

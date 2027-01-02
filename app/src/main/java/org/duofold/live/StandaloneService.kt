@@ -422,6 +422,7 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
                 dismissSecondary();secondaryKey="";return
             }
             val panel=target!!
+            FlipCoverOrientation.observeRotation(panel)
             val visible=FlipPanelOverlayPolicy.shouldBeVisible(panel.state==Display.STATE_ON,interactive,unlocked)
             val ratio=minOf(panel.mode.physicalWidth,panel.mode.physicalHeight).toFloat()/maxOf(panel.mode.physicalWidth,panel.mode.physicalHeight)
             val targetInner=ratio<.7f

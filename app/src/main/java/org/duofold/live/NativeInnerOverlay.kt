@@ -18,6 +18,7 @@ internal class NativeInnerOverlay(service:StandaloneService,display:Display,inte
  private val view=ComposeView(context)
  // This overlay stays attached on a Flip, so the flag would disable screen timeout for good.
  private val keepScreenOn=if(flipMode)0 else WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+ private val targetDisplay=display
  private var targetVisible=false
  var draws=0;private set
  var strength=0f;private set
@@ -56,6 +57,8 @@ internal class NativeInnerOverlay(service:StandaloneService,display:Display,inte
    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
    keepScreenOn,PixelFormat.TRANSLUCENT)
   params.setFitInsetsTypes(0);params.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+  // Requested before the first layout, so Samsung never has to turn the cover at all.
+  params.screenOrientation=FlipCoverOrientation.requestedOrientation(targetDisplay)
   params.title="Duo native inner animation overlay"
   try{wm.addView(view,params);attached=true;owner.registry.currentState=Lifecycle.State.RESUMED}
   catch(e:Exception){dismiss();throw e}

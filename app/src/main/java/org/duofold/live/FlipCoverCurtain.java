@@ -1,8 +1,8 @@
 package org.duofold.live;
 
 /**
- * Samsung flips the cover by half a turn when the dual-panel state starts or ends, slightly out of
- * step with Duo's turned image. A short black curtain hides the cover until both agree.
+ * Hides the cover only where there is nothing better to show: while an unlit cover powers on, and
+ * briefly when it is upside down and no turned image exists yet. A lit, upright cover is never hidden.
  */
 public final class FlipCoverCurtain {
     public static final int NORMAL = 0;
@@ -10,23 +10,25 @@ public final class FlipCoverCurtain {
     /** The state request is about to be sent or is running. */
     public static final int SWITCHING = 2;
 
-    static final long CLOSE_MS = 70L;
-    static final long SETTLE_MS = 250L;
     static final long OPEN_MS = 120L;
-    /** Captures right after the switch can still show the previous orientation. */
-    static final long CAPTURE_SETTLE_MS = 80L;
+    static final long MAX_WAIT_MS = 600L;
 
     private FlipCoverCurtain() {}
 
     /**
+     * @param dark the cover was off when this switch began
+     * @param turned the cover is currently drawn in the wrong direction by the system
      * @param sinceMs time since the phase last changed; negative if it never did
      * @param imageMs time since the turned image became available; negative without one
      */
-    public static float alpha(int phase, boolean fromDual, long sinceMs, long imageMs) {
+    public static float alpha(int phase, boolean dark, boolean turned, long sinceMs, long imageMs) {
         if (sinceMs < 0L) return 0f;
-        if (phase == SWITCHING) return fromDual ? clamp(sinceMs / (float) CLOSE_MS) : 1f;
-        if (phase == DUAL) return imageMs < 0L ? 1f : 1f - clamp(imageMs / (float) OPEN_MS);
-        return 1f - clamp((sinceMs - SETTLE_MS) / (float) OPEN_MS);
+        if (phase == SWITCHING) return dark ? 1f : 0f;
+        if (turned) {
+            if (imageMs < 0L) return sinceMs < MAX_WAIT_MS ? 1f : 0f;
+            return dark ? 1f - clamp(imageMs / (float) OPEN_MS) : 0f;
+        }
+        return phase == DUAL && dark ? 1f - clamp(sinceMs / (float) OPEN_MS) : 0f;
     }
 
     private static float clamp(float value) { return Math.max(0f, Math.min(1f, value)); }

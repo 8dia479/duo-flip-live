@@ -137,7 +137,7 @@ public final class FlipPanelStateController {
     /** Give the app, which polls every 20 ms, time to draw the curtain before the cover flips. */
     private void beginSwitch(long leadMs) {
         coverPhase = FlipCoverCurtain.SWITCHING;
-        SystemClock.sleep(leadMs);
+        if (leadMs > 0L) SystemClock.sleep(leadMs);
     }
 
     private void endSwitch() { coverPhase = dualApplied() ? FlipCoverCurtain.DUAL : FlipCoverCurtain.NORMAL; }
@@ -217,9 +217,9 @@ public final class FlipPanelStateController {
             if (ownsOverride) releaseOwned();
             return;
         }
-        // Unfolding from closed must light the inner panel quickly, so its lead is shorter.
-        if (target == FlipPanelTransitionPolicy.DUAL) beginSwitch(wakePending ? 30L : CURTAIN_LEAD_MS);
-        else if (dualApplied()) beginSwitch(CURTAIN_LEAD_MS);
+        // Only an unlit cover needs a curtain first; unfolding and closing must not wait.
+        if (target == FlipPanelTransitionPolicy.DUAL) beginSwitch(wakePending ? 0L : CURTAIN_LEAD_MS);
+        else if (dualApplied()) beginSwitch(0L);
         CommandResult request = run("cmd", "device_state", "state", Integer.toString(id));
         // A timed-out command may still have taken effect; treat it as owned so it is reset.
         if (request.ok() || request.exitCode == CommandResult.TIMEOUT) {
@@ -294,7 +294,7 @@ public final class FlipPanelStateController {
     }
 
     private void releaseOwned() {
-        if (dualApplied()) beginSwitch(CURTAIN_LEAD_MS);
+        if (dualApplied()) beginSwitch(0L);
         CommandResult reset = run("cmd", "device_state", "state", "reset");
         if (reset.ok()) {
             ownsOverride = false;

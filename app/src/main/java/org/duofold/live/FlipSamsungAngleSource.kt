@@ -127,7 +127,7 @@ internal class FlipSamsungAngleSource(
             val phase = result.getInt("coverPhase")
             if (phase != FlipCoverOrientation.phase) main.post {
                 if (active && polling) FlipCoverOrientation.markPhase(phase, appContext
-                    .getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(1)?.rotation ?: -1)
+                    .getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(1))
             }
             val diagnostics = buildString {
                 append(result.getString("recentLines").orEmpty())

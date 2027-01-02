@@ -242,7 +242,7 @@ internal object DuoGlassShader {
   AndroidView(factory={PreparedGlassHost(it)},modifier=Modifier.fillMaxSize(),update={it.alpha=renderAlpha;it.configure(frame,amount,intensity,inner,rotation,angle)})
   return
  }
- AndroidView(factory={FrostSurface(it,reflectedCover=reflectedCover,previewFlip=flipMode)},modifier=effectModifier,update={it.alpha=if(flipMode && !inner && it.display?.displayId==1 && FlipCoverOrientation.covering)1f else renderAlpha;it.configure(frame,amount,intensity,inner,rotation,frozenFrame!=null,angle,opaqueContent,if(liveFrame!=null)IncomingGhostDiagnostic.mode else 0)})
+ AndroidView(factory={FrostSurface(it,reflectedCover=reflectedCover,previewFlip=flipMode)},modifier=effectModifier,update={it.alpha=if(flipMode && !inner && (FlipCoverOrientation.turns(it.context,it.display)!=0 || it.display?.displayId==1 && FlipCoverOrientation.phase==FlipCoverCurtain.SWITCHING))1f else renderAlpha;it.configure(frame,amount,intensity,inner,rotation,frozenFrame!=null,angle,opaqueContent,if(liveFrame!=null)IncomingGhostDiagnostic.mode else 0)})
 }
 internal class FrostSurface(context:Context,private val preview:Boolean=false,private val reflectedCover:Boolean=false,private val previewFlip:Boolean=false):SurfaceView(context),SurfaceHolder.Callback {
  private val projectedBlur=ProjectedSystemGlassBlur(context)
@@ -507,7 +507,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    val rendering=GlassRenderOptions.mode(context)
    val deviceLocked=previewFlip && context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
    // Never show an image captured while unlocked on top of the lock screen.
-   fun flipUsable(f:GlassFrame)=FlipPreviewPolicy.frameAllowed(f.locked,deviceLocked) && (inner || FlipCoverOrientation.currentImage(f.stamp))
+   fun flipUsable(f:GlassFrame)=FlipPreviewPolicy.frameAllowed(f.locked,deviceLocked)
    if(lastGoodFlipFrame?.let{flipUsable(it)}==false)lastGoodFlipFrame=null
    val safeFrame=frame?.takeIf{!previewFlip || preview || frozen || flipUsable(it)}
    // The lock screen itself can be captured, but PIN entry is protected. Without a usable
@@ -693,9 +693,9 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     // Synchronize the owned blur child with the projected buffer, including clear/fallback frames.
     // Last, above every drawing path and early return.
     val coverPanel=previewFlip && !preview && !frozen && !inner && windowCanvas==null
-    val curtain=if(coverPanel)FlipCoverOrientation.curtain(display,turnedImageAt) else 0f
+    val curtain=if(coverPanel)FlipCoverOrientation.curtain(context,display,turnedImageAt) else 0f
     if(curtain>0f)canvas.drawColor(Color.argb((curtain*255f).toInt(),0,0,0))
-    curtainMoving=coverPanel && display?.displayId==1 && FlipCoverOrientation.covering && (curtain>0f || FlipCoverOrientation.phase!=FlipCoverCurtain.DUAL)
+    curtainMoving=coverPanel && display?.displayId==1 && FlipCoverOrientation.covering
     if(regionalCompositor){
      val quality=context.getSharedPreferences("standalone",0)
      val progress=if(inner)amount else if(hingeAngle.isFinite())hingeAngle/90f else amount*110f/90f
