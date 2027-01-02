@@ -12,24 +12,29 @@ internal object GlassFrames {
  private val executor=Executors.newSingleThreadExecutor()
  private val settingsExecutor=Executors.newSingleThreadExecutor()
  private var screenshotMode=false
- @Volatile private var flipCaptureDisplay=0
- private fun targetCaptureDisplay()=if(DeviceCompatibility.isFlip6(android.os.Build.MODEL))flipCaptureDisplay else if(screenshotMode&&LiveAngles.dualActive) IncomingAnimationFrame.captureDisplay else ScreenshotRenderPolicy.captureDisplay(LiveAngles.continuityNative,false,LiveAngles.dualActive)
+ private val flip=DeviceCompatibility.isFlip6(android.os.Build.MODEL)
+ // Both Flip panels can host a renderer at once. Each keeps its own latest frame, and
+ // the single capture worker alternates between them; a shared "current target" made
+ // the two renderers invalidate each other's in-flight capture on every vsync.
+ private val flipFrames=mutableStateMapOf<Int,GlassFrame>()
+ private var lastFlipTarget=-1
+ fun frameFor(displayId:Int):GlassFrame?=if(flip)flipFrames[displayId] else frame
+ private fun clearFrames(){frame=null;flipFrames.clear()}
+ private fun flipTargets():Set<Int> =surfaces.entries.filter{(key,surface)->
+  surface.control.isValid && (key as? android.view.View)?.display?.state==android.view.Display.STATE_ON
+ }.map{it.value.displayId}.toSet()
+ private fun targetCaptureDisplay()=if(screenshotMode&&LiveAngles.dualActive) IncomingAnimationFrame.captureDisplay else ScreenshotRenderPolicy.captureDisplay(LiveAngles.continuityNative,false,LiveAngles.dualActive)
  private var targetFps=120
  private var discarded=0L;private var coalesced=0L
  private var lastMipMs=0L;private var lastDeliveryMs=0L
  fun pipelineReport()="Capture processing: last mip build=${lastMipMs}ms; last main delivery queue=${lastDeliveryMs}ms; obsolete captures discarded=$discarded; fresh requests coalesced=$coalesced"
  private var statusAt=0L;private var statusDisplay=-1
  private var measuredStart=0L;private var measuredFrames=0;private var measuredFps=0f
- fun configure(context:android.content.Context,displayId:Int=0){
+ fun configure(context:android.content.Context){
   screenshotMode=context.getSharedPreferences("standalone",0).getBoolean("dual",false)&&context.getSharedPreferences("standalone",0).getBoolean("screenshot_camera_startup",false)
   val requestedFps=RenderQuality.fps(context.getSharedPreferences("standalone",0).getInt("content_fps",120))
   // Hinge motion is rendered at display vsync; captures only refresh the backdrop.
-  targetFps=if(DeviceCompatibility.isFlip6(android.os.Build.MODEL))minOf(requestedFps,30) else requestedFps
-  if(DeviceCompatibility.isFlip6(android.os.Build.MODEL) && displayId in 0..1 && flipCaptureDisplay!=displayId){
-   flipCaptureDisplay=displayId
-   if(clients>0)requestFreshCapture()
-   RecoveryLog.add("Flip glass capture target switched to D$displayId")
-  }
+  targetFps=if(flip)minOf(requestedFps,30) else requestedFps
  }
  private fun levels(bitmap:Bitmap,gen:Int):List<Bitmap>{
   val out=ArrayList<Bitmap>();var level=bitmap
@@ -62,7 +67,7 @@ internal object GlassFrames {
  fun suspendCapture(){
   CoverBridge.clear()
   if(!suspended)RecoveryLog.add("Glass capture suspended for screen-off")
-  suspended=true;epoch.invalidate();frame=null;recoveryStarted=0L;main.removeCallbacks(tick)
+  suspended=true;epoch.invalidate();clearFrames();recoveryStarted=0L;main.removeCallbacks(tick)
  }
  fun resumeCapture(){
   if(!suspended)return
@@ -82,15 +87,12 @@ internal object GlassFrames {
    // A host Compose View can retain a different logical display ID during
    // Samsung's cover/inner panel remap; capturing that ID yields no matching
    // exclusion layers and leaves the original Duo shader without a frame.
-   val actualDisplayId=(key as? android.view.View)?.display?.displayId
-   val displayId=actualDisplayId ?: 0
-   surfaces[key]=ExclusionSurface(sc,displayId)
-   if(DeviceCompatibility.isFlip6(android.os.Build.MODEL) &&
-      actualDisplayId!=null && actualDisplayId in 0..1 &&
-      flipCaptureDisplay!=actualDisplayId){
-    flipCaptureDisplay=actualDisplayId
+   val displayId=(key as? android.view.View)?.display?.displayId ?: 0
+   val previous=surfaces.put(key,ExclusionSurface(sc,displayId))
+   // Only a real move between logical displays needs a new capture.
+   if(flip && previous!=null && previous.displayId!=displayId){
     if(clients>0)requestFreshCapture()
-    RecoveryLog.add("Flip glass capture target synchronized to SurfaceView D$actualDisplayId")
+    RecoveryLog.add("Flip glass renderer moved D${previous.displayId} -> D$displayId")
    }
   }
  }
@@ -100,7 +102,7 @@ internal object GlassFrames {
   clients=(clients-1).coerceAtLeast(0)
   if(clients==0){
    epoch.invalidate();main.removeCallbacks(tick)
-   if(DeviceCompatibility.isFlip6(android.os.Build.MODEL)){
+   if(flip){
     val held=frame
     if(held!=null){
      val remaining=(LiveEffectFadePolicy.HOLD_MS+LiveEffectFadePolicy.FADE_MS-
@@ -108,7 +110,7 @@ internal object GlassFrames {
      main.postDelayed({
       if(clients==0 && frame===held &&
          !LiveEffectFadePolicy.active(SystemClock.elapsedRealtime()-held.stamp)){
-       CoverBridge.clear();frame=null
+       CoverBridge.clear();clearFrames()
       }
      },remaining)
     }
@@ -122,7 +124,7 @@ internal object GlassFrames {
   if(!epoch.requestFresh()){coalesced++;return}
   // Keep the outgoing Flip image available while the primary display is remapped
   // and a fresh capture is being prepared for the newly active panel.
-  if(!DeviceCompatibility.isFlip6(android.os.Build.MODEL))frame=null
+  if(!flip)frame=null
   urgentUntil=SystemClock.elapsedRealtime()+900
   main.removeCallbacks(tick)
   if(clients>0 && !suspended)main.post(tick)
@@ -131,9 +133,11 @@ internal object GlassFrames {
  private val tick=object:Runnable{override fun run(){
   if(clients==0 || suspended)return
   if(pending){main.postDelayed(this,retryDelay(50));return}
-  val captureDisplay=targetCaptureDisplay()
+  val targets=if(flip)flipTargets() else emptySet()
+  val captureDisplay=if(flip)FlipCaptureTargets.next(lastFlipTarget,targets) else targetCaptureDisplay()
+  if(flip && captureDisplay>=0)lastFlipTarget=captureDisplay
   val valid=surfaces.values.filter{it.displayId==captureDisplay && it.control.isValid}.map{it.control}.take(8)
-  if(valid.isEmpty()){if(recoveryStarted>0L && recoveryFailure!="no exclusion surface"){recoveryFailure="no exclusion surface";RecoveryLog.add("Glass wake recovery waiting for exclusion surface")};frame=null;main.postDelayed(this,retryDelay(100));return}
+  if(valid.isEmpty()){if(recoveryStarted>0L && recoveryFailure!="no exclusion surface"){recoveryFailure="no exclusion surface";RecoveryLog.add("Glass wake recovery waiting for exclusion surface")};if(!flip)frame=null;main.postDelayed(this,retryDelay(100));return}
   val started=SystemClock.elapsedRealtimeNanos();val gen=epoch.start();pending=true
   executor.execute{
    var result:Bundle?=null;var error="Glass frame unavailable"
@@ -146,18 +150,18 @@ internal object GlassFrames {
    val captureDone=SystemClock.elapsedRealtime();val mipStarted=captureDone
    val pyramid=if(gen==epoch.current()&&response?.getBoolean("ok")==true&&capturedBitmap!=null)runCatching{levels(capturedBitmap,gen)}.getOrDefault(emptyList()) else emptyList()
    val mipMs=SystemClock.elapsedRealtime()-mipStarted;val deliveredAt=SystemClock.elapsedRealtime()
-   main.post{lastMipMs=mipMs;lastDeliveryMs=SystemClock.elapsedRealtime()-deliveredAt;pending=false;main.removeCallbacks(this);if(gen==epoch.current() && clients>0 && !suspended && captureDisplay==targetCaptureDisplay()){
+   main.post{lastMipMs=mipMs;lastDeliveryMs=SystemClock.elapsedRealtime()-deliveredAt;pending=false;main.removeCallbacks(this);if(gen==epoch.current() && clients>0 && !suspended && (flip || captureDisplay==targetCaptureDisplay())){
     val bitmap=capturedBitmap
-    if(response?.getBoolean("ok")==true && bitmap!=null){if(recoveryStarted>0L){RecoveryLog.add("Glass wake recovery first capture: D$captureDisplay ${response.getInt("width")}x${response.getInt("height")}; +${SystemClock.elapsedRealtime()-recoveryStarted} ms");recoveryStarted=0L;recoveryFailure=""};frame=GlassFrame(bitmap,response.getInt("width"),response.getInt("height"),response.getLong("stamp"),pyramid,physicalId=response.getString("physicalId")?:"unknown",displayId=captureDisplay,rotation=response.getInt("rotation"),exclusions=valid.joinToString(" | "));CoverBridge.remember(frame!!);CoverStartupTrace.capture(frame!!);HandoffStartupTrace.capture(frame!!);HandoffStartupTrace.event("CAPTURE_PIPELINE","captureAndQueueMs=${captureDone-started/1_000_000}; mipMs=$mipMs; deliveryMs=$lastDeliveryMs");listeners.toList().forEach{it()};val now=SystemClock.elapsedRealtime();if(measuredStart==0L)measuredStart=now;measuredFrames++;if(now-measuredStart>=1000){measuredFps=measuredFrames*1000f/(now-measuredStart);measuredFrames=0;measuredStart=now};if(now>=statusAt || statusDisplay!=captureDisplay){statusAt=now+1000;statusDisplay=captureDisplay;status="Content target $targetFps FPS · measured ${"%.1f".format(measuredFps)} captures/s · D$captureDisplay · ${response.getString("backend") ?: "layer capture"}"}}
+    if(response?.getBoolean("ok")==true && bitmap!=null){if(recoveryStarted>0L){RecoveryLog.add("Glass wake recovery first capture: D$captureDisplay ${response.getInt("width")}x${response.getInt("height")}; +${SystemClock.elapsedRealtime()-recoveryStarted} ms");recoveryStarted=0L;recoveryFailure=""};frame=GlassFrame(bitmap,response.getInt("width"),response.getInt("height"),response.getLong("stamp"),pyramid,physicalId=response.getString("physicalId")?:"unknown",displayId=captureDisplay,rotation=response.getInt("rotation"),exclusions=valid.joinToString(" | "));if(flip)flipFrames[captureDisplay]=frame!!;CoverBridge.remember(frame!!);CoverStartupTrace.capture(frame!!);HandoffStartupTrace.capture(frame!!);HandoffStartupTrace.event("CAPTURE_PIPELINE","captureAndQueueMs=${captureDone-started/1_000_000}; mipMs=$mipMs; deliveryMs=$lastDeliveryMs");listeners.toList().forEach{it()};val now=SystemClock.elapsedRealtime();if(measuredStart==0L)measuredStart=now;measuredFrames++;if(now-measuredStart>=1000){measuredFps=measuredFrames*1000f/(now-measuredStart);measuredFrames=0;measuredStart=now};if(now>=statusAt || statusDisplay!=captureDisplay){statusAt=now+1000;statusDisplay=captureDisplay;status="Content target $targetFps FPS · measured ${"%.1f".format(measuredFps)} captures/s · D$captureDisplay · ${response.getString("backend") ?: "layer capture"}"}}
     else{
      val held=frame
-     if(!DeviceCompatibility.isFlip6(android.os.Build.MODEL) || held==null ||
+     if(!flip || held==null ||
         !LiveEffectFadePolicy.active(SystemClock.elapsedRealtime()-held.stamp))frame=null
      statusAt=0;status="Glass unavailable; debug-style fallback: $message"
      if(recoveryStarted>0L && recoveryFailure!=message){recoveryFailure=message;RecoveryLog.add("Glass wake recovery capture failed: $message")}
     }
     val captureSucceeded=response?.getBoolean("ok")==true && capturedBitmap!=null
-    main.postDelayed(this,if(captureSucceeded)RenderQuality.delay(targetFps,SystemClock.elapsedRealtimeNanos()-started) else retryDelay(600L))
+    main.postDelayed(this,if(captureSucceeded)RenderQuality.delay(targetFps*maxOf(1,targets.size),SystemClock.elapsedRealtimeNanos()-started) else retryDelay(if(flip)100L else 600L))
    }else{
     discarded++
     // Never published: these buffers cannot be referenced by a renderer.

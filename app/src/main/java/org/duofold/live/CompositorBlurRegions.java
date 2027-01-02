@@ -7,9 +7,6 @@ import java.util.ArrayList;
 final class CompositorBlurRegions {
  static float radius(float value){return Float.isFinite(value)?Math.max(0,Math.min(500,value)):250;}
  static float[][] build(int width,int height,boolean inner,int rotation,float progress,float requested,float strength){
-  return build(width,height,inner,rotation,progress,requested,strength,false);
- }
- static float[][] build(int width,int height,boolean inner,int rotation,float progress,float requested,float strength,boolean upperHalfOnly){
   if(width<=0 || height<=0 || !Float.isFinite(progress) || !Float.isFinite(strength))return new float[0][];
   float p=Math.max(0,Math.min(1,progress));
   if(p<=.003f || strength<=0)return new float[0][];
@@ -39,10 +36,6 @@ final class CompositorBlurRegions {
    float top=horizontal?from*height:0;
    float right=horizontal?width:to*width;
    float bottom=horizontal?to*height:height;
-   // The Flip closing sweep is clipped to the upper half in screen coordinates,
-   // regardless of which axis the hinge sweep uses for the current rotation.
-   if(upperHalfOnly)bottom=Math.min(bottom,height*.5f);
-   if(bottom<=top)continue;
    regions.add(new float[]{blur,alpha,left,top,right,bottom,0,0,0,0});
   }
   return regions.toArray(new float[0][]);

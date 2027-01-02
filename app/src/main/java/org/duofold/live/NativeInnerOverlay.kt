@@ -2,7 +2,6 @@ package org.duofold.live
 
 import android.content.Context
 import android.graphics.PixelFormat
-import android.graphics.Color
 import android.view.*
 import android.view.animation.DecelerateInterpolator
 import androidx.compose.runtime.CompositionLocalProvider
@@ -12,15 +11,13 @@ import androidx.lifecycle.*
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 /** Native animation uses an accessibility window, not a presentation-only display. */
-internal class NativeInnerOverlay(service:StandaloneService,display:Display,intensity:Float,private val innerPanel:Boolean=true,private val flipMode:Boolean=false){
+internal class NativeInnerOverlay(service:StandaloneService,display:Display,intensity:Float,innerPanel:Boolean=true,flipMode:Boolean=false){
  private val context=service.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,null)
  private val wm=context.getSystemService(WindowManager::class.java)
  private val owner=OverlayOwner()
- private val view=ComposeView(context).apply {
-  // Keep the cover panel in a low-visual-activity black standby state while
-  // its renderer and hinge listener remain attached for immediate transitions.
-  setBackgroundColor(if(innerPanel) Color.TRANSPARENT else Color.BLACK)
- }
+ private val view=ComposeView(context)
+ // This overlay stays attached on a Flip, so the flag would disable screen timeout for good.
+ private val keepScreenOn=if(flipMode)0 else WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
  private var targetVisible=false
  var draws=0;private set
  var strength=0f;private set
@@ -57,7 +54,7 @@ internal class NativeInnerOverlay(service:StandaloneService,display:Display,inte
   val params=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-   WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,PixelFormat.TRANSLUCENT)
+   keepScreenOn,PixelFormat.TRANSLUCENT)
   params.setFitInsetsTypes(0);params.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
   params.title="Duo native inner animation overlay"
   try{wm.addView(view,params);attached=true;owner.registry.currentState=Lifecycle.State.RESUMED}

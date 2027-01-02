@@ -264,8 +264,7 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         }
         val lp=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-            (if(DeviceCompatibility.isFlip6(Build.MODEL))WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0),PixelFormat.TRANSLUCENT)
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,PixelFormat.TRANSLUCENT)
         lp.gravity=Gravity.TOP or Gravity.LEFT;lp.setFitInsetsTypes(0)
         lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         lp.title="Duo Fold Live"

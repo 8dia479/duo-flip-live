@@ -8,7 +8,7 @@ import android.hardware.SensorManager
 import android.os.IBinder
 import android.os.SystemClock
 
-/** Flip 6 runtime: HAL hinge samples plus a capture-only binder; never changes display state. */
+/** Flip 6 runtime: HAL hinge samples plus a capture-only binder. Display state changes only if the user opts in to dual panels. */
 internal class Flip6LiveRuntime(context: Context) {
     private val appContext = context.applicationContext
     private val estimator = FlipSamsungHingeEstimator()
@@ -61,7 +61,8 @@ internal class Flip6LiveRuntime(context: Context) {
                 if (!LiveAngles.fresh()) LiveAngles.status = message
             },
             onDiagnostics = { message -> LiveAngles.handoffStatus = message },
-            onCaptureBinder = { binder: IBinder -> LiveAngles.setExternalCaptureBinder(binder) }
+            onCaptureBinder = { binder: IBinder -> LiveAngles.setExternalCaptureBinder(binder) },
+            panelControl = appContext.getSharedPreferences("standalone", 0).getBoolean("flip_dual_panels", false)
         )
         source = next
         next.start()

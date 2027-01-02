@@ -142,7 +142,7 @@ class FlipPreviewActivity : ComponentActivity(), SensorEventListener {
     val angle = if (!live) manual else if (samsungEstimate.isFinite()) samsungEstimate else observed
     var playing by remember { mutableStateOf(true) }
     // The assumed preview axis is deliberately independent of physical display identity.
-    val rotation = FlipPreviewPolicy.shaderRotation(display?.rotation ?: 0)
+    val rotation = FlipPreviewPolicy.liveShaderRotation(display?.rotation ?: 0)
     @Suppress("UNUSED_VARIABLE") val currentDisplayRevision = displayRevision
     Surface(Modifier.fillMaxSize()) {
      Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

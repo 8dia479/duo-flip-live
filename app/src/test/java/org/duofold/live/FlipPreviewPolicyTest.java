@@ -32,7 +32,7 @@ public class FlipPreviewPolicyTest {
   }
  }
 
- @Test public void tallInnerFlipUsesOneContinuousPanelNotHalfFoldCanvas() {
+ @Test public void tallPreviewImageUsesSinglePane() {
   assertTrue(FlipPreviewPolicy.singlePanelFallback(true, 360, 720));
   assertTrue(FlipPreviewPolicy.singlePanelFallback(true, 1080, 2640));
   assertFalse(FlipPreviewPolicy.singlePanelFallback(false, 360, 720));
@@ -53,9 +53,9 @@ public class FlipPreviewPolicyTest {
   assertEquals(2,FlipPreviewPolicy.liveShaderRotation(3));
  }
 
- @Test public void coverShaderFollowsCurrentDisplayRotation() {
-  for(int rotation=0;rotation<4;rotation++) {
-   assertEquals(rotation,FlipPreviewPolicy.coverShaderRotation(rotation));
+ @Test public void coverShaderFollowsDisplayRotationPlusUserCalibration() {
+  for(int rotation=0;rotation<4;rotation++)for(int turns=0;turns<4;turns++) {
+   assertEquals((rotation+turns)%4,FlipPreviewPolicy.coverShaderRotation(rotation,turns));
   }
  }
  @Test(expected=IllegalArgumentException.class) public void invalidRotationRejected(){FlipPreviewPolicy.shaderRotation(-1);}

@@ -12,15 +12,16 @@ import java.util.ArrayDeque;
 
 /**
  * Shizuku user-service: reads only the sensors-hal log tag and exports parsed
- * hinge samples. It does not change device state, displays, or wallpaper.
+ * hinge samples. Device state is touched only after CMD_SET_PANEL_CONTROL opts in,
+ * or to release an override left behind by an earlier killed Duo process.
  */
 public final class FlipSensorHalReader extends Binder {
     public static final String DESCRIPTOR = "org.duofold.live.flip.SensorHalReader";
     public static final int CMD_START = 1;
     public static final int CMD_READ = 2;
-    public static final int CMD_STOP = 3;
     public static final int CMD_CAPTURE_BINDER = 4;
     public static final int CMD_UPDATE_PANEL_ANGLE = 5;
+    public static final int CMD_SET_PANEL_CONTROL = 6;
     private static final int SHIZUKU_DESTROY = 16777115;
 
     private int ownerUid = -1;
@@ -85,8 +86,8 @@ public final class FlipSensorHalReader extends Binder {
             reply.writeBundle(snapshot());
             return true;
         }
-        if (code == CMD_STOP) {
-            stopReader();
+        if (code == CMD_SET_PANEL_CONTROL) {
+            panelState.setEnabled(data.readInt() == 1);
             reply.writeNoException();
             return true;
         }
@@ -115,7 +116,7 @@ public final class FlipSensorHalReader extends Binder {
     private synchronized void startReader() {
         if (process != null) return;
         final int currentGeneration = ++generation;
-        panelState.start();
+        panelState.recover();
         angle = Float.NaN;
         timestampNanos = 0L;
         source = -1;

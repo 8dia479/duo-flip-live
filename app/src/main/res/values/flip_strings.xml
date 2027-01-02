@@ -244,4 +244,10 @@ Panel candidates are not confirmed identities.</string>
  <string name="flip_oneui_log_copied">One UI event log copied</string>
  <string name="flip_oneui_footer">Read-only diagnostics. This screen does not force system display handoff, move another app task, or control display power.</string>
 
+ <string name="flip_live_title">Live effect</string>
+ <string name="flip_cover_turns">Cover effect direction · %1$d°</string>
+ <string name="flip_cover_turns_note">If the cover effect runs sideways or backwards when folded, turn it until it starts at the hinge.</string>
+ <string name="flip_cover_turns_button">Turn 90°</string>
+ <string name="flip_dual_panels">Keep both screens on while folding (experimental)</string>
+ <string name="flip_dual_panels_note">Off is recommended. When on, Duo overrides the system display state between about 6° and 165°, which uses more battery and can rotate the cover screen.</string>
 </resources>

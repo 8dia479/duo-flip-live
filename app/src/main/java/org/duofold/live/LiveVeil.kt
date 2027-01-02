@@ -43,7 +43,7 @@ internal fun DuoLiveShade(host: StandaloneFoldHost, intensity: Float, innerPanel
     val displayRotation=currentView.display?.rotation ?: Surface.ROTATION_0
     val rotation=if(flipMode) {
         if(expanded) FlipPreviewPolicy.liveShaderRotation(displayRotation)
-        else FlipPreviewPolicy.coverShaderRotation(displayRotation)
+        else FlipPreviewPolicy.coverShaderRotation(displayRotation,plainPrefs.getInt("flip_cover_turns",0))
     } else displayRotation
     val hinge=LocalHinge.current
     LaunchedEffect(flipMode,expanded,displayId,displayRotation,rotation) {

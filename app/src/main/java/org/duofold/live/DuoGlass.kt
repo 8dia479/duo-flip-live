@@ -46,7 +46,6 @@ internal object DuoGlassShader {
  uniform float blurStrength;
  uniform float seamOffset;
  uniform float reflectedCover;
- uniform float flipPanel;
  uniform float windowReveal;
  uniform float earlyStretch;
  uniform float endStretch;
@@ -174,13 +173,10 @@ internal object DuoGlassShader {
    else sourceUV.y=uv.y+(sourceUV.y-uv.y)*amount;
   }
   sourceUV=sourceUV*sampleScale+sampleOffset;
-  // Flip cover reveal follows the clamshell transition phase, so unfolding
-  // starts with a visible projection and naturally recedes toward handoff.
-  float shaderProgress=inner>0.5 ? clamp(a/1.570796327,0.0,1.0) :
-    (flipPanel>0.5 ? clamp(progress,0.0,1.0) : clamp((3.141592654-a)/1.570796327,0.0,1.0));
+  float shaderProgress=inner>0.5 ? clamp(a/1.570796327,0.0,1.0) : clamp((3.141592654-a)/1.570796327,0.0,1.0);
   float motion=smoothstep(0.0,1.0,shaderProgress);
   // Keep the 72 source-pixel reference radius, including the image's black margins.
-  float shadeEdge=windowReveal>0.5 ? (flipPanel>0.5 ? 1.0-axis : windowShadeEdge(axis,inner,fallback)) : edge;
+  float shadeEdge=windowReveal>0.5 ? windowShadeEdge(axis,inner,fallback) : edge;
   float blurEdge=shadeEdge;
   if(inner>0.5 && fallback<0.5)blurEdge=(shadeEdge+2.0*seamOffset)/(1.0+2.0*seamOffset);
   if(reflectedCover>0.5)blurEdge=max(blurEdge,(2.0*seamOffset-axis)/(1.0+2.0*seamOffset));
@@ -216,10 +212,10 @@ internal object DuoGlassShader {
 @Composable internal fun DuoGlassSurface(angle:Float,amount:Float,intensity:Float,inner:Boolean,rotation:Int,frozenFrame:GlassFrame?=null,reflectedCover:Boolean=false,opaqueContent:Boolean=false,liveFrame:GlassFrame?=null,flipMode:Boolean=false,renderAlpha:Float=1f){
  // Incoming screenshot-mode content uses the same live SurfaceView as normal mode.
  // Outgoing content and the bounded incoming remap hold use a window-buffer composite.
- val frame=frozenFrame ?: liveFrame ?: GlassFrames.frame
  val running=frozenFrame==null && (if(flipMode)LiveAngles.effectFresh() else amount>.003f && LiveAngles.fresh())
  val context=androidx.compose.ui.platform.LocalContext.current
  val panelDisplayId=androidx.compose.ui.platform.LocalView.current.display?.displayId ?: 0
+ val frame=frozenFrame ?: liveFrame ?: if(flipMode)GlassFrames.frameFor(panelDisplayId) else GlassFrames.frame
   // Capture the display that actually hosts this renderer. Inferring the
   // panel from hinge direction can select the other built-in display during
   // Samsung's cover/inner display remap; then this SurfaceView never acquires
@@ -228,18 +224,18 @@ internal object DuoGlassShader {
   // Do not gate acquisition on the host View's display power state:
   // during a Flip panel remap that host can briefly report the outgoing panel
   // while the actual SurfaceView is already attached to the incoming one.
-  // GlassFrames.surface() below synchronizes the final target to that SurfaceView.
+  // GlassFrames captures each panel that has a registered, powered SurfaceView.
   val captureTargetDisplayId=if(flipMode)panelDisplayId.takeIf{it in 0..1} ?: -1 else panelDisplayId
   val captureRunning=running && (!flipMode || captureTargetDisplayId>=0)
   // Keep the renderer at native full-panel size so its hinge projection and
   // screenshot coordinates remain identical to main; clip only what is visible.
   val effectModifier=Modifier.fillMaxSize()
   DisposableEffect(captureRunning,captureTargetDisplayId){
-   if(captureRunning){GlassFrames.configure(context,captureTargetDisplayId);GlassFrames.acquire()}
+   if(captureRunning){GlassFrames.configure(context);GlassFrames.acquire()}
    onDispose{if(captureRunning)GlassFrames.release()}
   }
  if(opaqueContent && frozenFrame!=null){
-  AndroidView(factory={ScreenshotGlassView(it,clipTopHalf=flipMode)},modifier=effectModifier,update={it.alpha=renderAlpha;it.configure(frozenFrame,amount,intensity,inner,rotation,angle)})
+  AndroidView(factory={ScreenshotGlassView(it)},modifier=effectModifier,update={it.alpha=renderAlpha;it.configure(frozenFrame,amount,intensity,inner,rotation,angle)})
   return
  }
  if(!flipMode && !reflectedCover && frozenFrame==null && liveFrame==null && !context.getSharedPreferences("standalone",0).getBoolean("dual",false)){
@@ -312,40 +308,6 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    try{recorded.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)}finally{aaNode.endRecording()}
    canvas.drawRenderNode(aaNode)
   }catch(e:Exception){RecoveryLog.add("Edge AA fallback to lightweight: ${e.javaClass.simpleName}: ${e.message}");canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)}
- }
- private fun drawFlipFallback(canvas:Canvas,progress:Float,innerPanel:Boolean,orientation:Int){
-  val m=progress.coerceIn(0f,1f)
-  if(m<=.003f)return
-  val horizontal=orientation==Surface.ROTATION_90 || orientation==Surface.ROTATION_270
-  val reversed=orientation==Surface.ROTATION_90 || orientation==Surface.ROTATION_180
-  val extent=if(horizontal)height.toFloat() else width.toFloat()
-  if(extent<=1f)return
-  val save=if(innerPanel && LiveAngles.externalDirection()<0){canvas.save().also{canvas.clipRect(0f,0f,width.toFloat(),height*.5f)}}else -1
-  try{
-   val count=64
-   val dark=IntArray(count+1);val sweep=IntArray(count+1)
-   for(i in 0..count){
-    val f=i/count.toFloat();val edge=if(reversed)1f-f else f
-    val outer=((edge-.2f)/.8f).coerceIn(0f,1f)
-    val shade=(2f*m*outer.pow(1.35f)).coerceIn(0f,.72f)
-    val band=(edge-(1f-m))/.095f
-    val glow=(kotlin.math.exp(-band*band)*.72f*m*(1f-m)).coerceIn(0f,.32f)
-    dark[i]=Color.argb((shade*255f).toInt(),0,0,0)
-    sweep[i]=Color.argb((glow*255f).toInt(),255,255,255)
-   }
-   val x1=if(horizontal)0f else width.toFloat();val y1=if(horizontal)height.toFloat() else 0f
-   paint.shader=LinearGradient(0f,0f,x1,y1,dark,null,Shader.TileMode.CLAMP)
-   canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
-   paint.shader=LinearGradient(0f,0f,x1,y1,sweep,null,Shader.TileMode.CLAMP)
-   canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
-   val front=(1f-m).coerceIn(0f,1f)*extent;val lineWidth=maxOf(2f,extent*.006f)
-   paint.shader=LinearGradient(if(horizontal)0f else (if(reversed)width-front else front-lineWidth),
-    if(horizontal)(if(reversed)height-front else front-lineWidth) else 0f,
-    if(horizontal)0f else (if(reversed)width-front+lineWidth else front+lineWidth),
-    if(horizontal)(if(reversed)height-front+lineWidth else front+lineWidth) else 0f,
-    intArrayOf(Color.TRANSPARENT,Color.argb((90f*m).toInt(),255,255,255),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
-   canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
-  }finally{paint.shader=null;if(save>=0)canvas.restoreToCount(save)}
  }
  private var bitmap:Bitmap?=null
  private var lastGoodFlipFrame:GlassFrame?=null
@@ -432,9 +394,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     renderedAngle=if(previewFlip)targetAngle.coerceIn(0f,180f)
       else FrameSmoothing.step(renderedAngle,targetAngle,dt,smoothingMs)
     hingeAngle=renderedAngle
-    val closedThreshold=context.getSharedPreferences("standalone",0).getFloat("closed_threshold",2f)
-    val normal=if(previewFlip)FlipGlassCurve.progress(renderedAngle,inner,LiveAngles.externalDirection(),openThreshold,closedThreshold)
-      else DuoShadeCurve.progress(renderedAngle,inner,openThreshold)
+    val normal=DuoShadeCurve.progress(renderedAngle,inner,openThreshold)
     amount=if(previewFlip)normal
       else if(inner && !frozen && !reflectedCover)MotionGlass.innerAmount(normal,targetAngle>=FoldThreshold.sanitize(openThreshold),record=true)
       else if(inner && targetAngle>=FoldThreshold.sanitize(openThreshold))0f else normal
@@ -466,7 +426,6 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     // SurfaceControl; stale display metadata makes the capture worker reject
     // the only valid exclusion surface and fall back to the moving-line effect.
     if(holder.surface.isValid)GlassFrames.surface(this,surfaceControl)
-    GlassFrames.configure(context,rendererDisplayId)
    }
   }
   if(this.inner!=inner){
@@ -620,7 +579,9 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
        shader.setInputShader("mip$i",map)
       }
      }
-     val fallback=FlipPreviewPolicy.singlePanelFallback(inner,width,height)
+     // The Flip inner panel folds across its middle, exactly like the Fold inner panel
+     // turned 90 degrees: the half above the hinge moves and the other half stays clean.
+     val fallback=!previewFlip && FlipPreviewPolicy.singlePanelFallback(inner,width,height)
      // Match the live cover mirror exactly so blur never jumps between two content crops.
      val projectedCover=!inner && (f.width!=size.x || f.height!=size.y)
      val fit=if(projectedCover)LiveMirrorLayout.fill(f.bitmap.width,f.bitmap.height,width,height) else null
@@ -648,7 +609,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      shader.setFloatUniform("verticalCompression",if(classicPreset && inner)(verticalCompression*1.375f).coerceAtMost(2f) else verticalCompression)
      shader.setFloatUniform("startupEasing",if(quality.getBoolean(if(inner)"inner_startup_easing" else "startup_easing",true))1f else 0f)
      shader.setFloatUniform("windowReveal",if(quality.getBoolean("window_reveal_v2",true))1f else 0f)
-     shader.setFloatUniform("reflectedCover",if(reflectedCover)1f else 0f);if(!classic)shader.setFloatUniform("flipPanel",if(previewFlip)1f else 0f)
+     shader.setFloatUniform("reflectedCover",if(reflectedCover)1f else 0f)
      shader.setFloatUniform("seamOffset",RenderQuality.seam(quality.getFloat("seam_offset",.07f)))
      shader.setFloatUniform("opaqueContent",if(opaqueContent)1f else 0f)
      shader.setFloatUniform("texSize",f.bitmap.width.toFloat(),f.bitmap.height.toFloat())
@@ -666,9 +627,8 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      shader.setFloatUniform("horizontal",if(rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_270)1f else 0f)
      shader.setFloatUniform("reverse",if(rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_180)1f else 0f)
      paint.shader=shader
-     // Flip clamshell panels are each one continuous display. Never clip the
-     // animation to the upper half based on hinge direction; that was a Fold-only
-     // assumption and cut the cover/inner animation in half during closing.
+     // Never clip the canvas: the shader itself keeps the inner half beyond the hinge
+     // clean, and the cover panel always moves as one whole.
      drawGlass(canvas,aaMode,RenderQuality.antialias(quality.getFloat("antialias_strength",.35f)))
      if(regionalCompositor)applyRegionalBlur=true
      if(bridge!=null){
@@ -695,7 +655,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     if(regionalCompositor){
      val quality=context.getSharedPreferences("standalone",0)
      val progress=if(inner)amount else if(hingeAngle.isFinite())hingeAngle/90f else amount*110f/90f
-     val regions=if(applyRegionalBlur)CompositorBlurRegions.build(canvas.width,canvas.height,inner,rotation,progress,quality.getFloat("notification_blur_radius",250f)*canvas.width/width.toFloat(),intensity,previewFlip && LiveAngles.externalDirection()<0) else emptyArray<FloatArray>()
+     val regions=if(applyRegionalBlur)CompositorBlurRegions.build(canvas.width,canvas.height,inner,rotation,progress,quality.getFloat("notification_blur_radius",250f)*canvas.width/width.toFloat(),intensity) else emptyArray<FloatArray>()
      if(quality.getBoolean("notification_blur_solid_mask",false))regions.forEach{it[1]=1f}
      val accepted=projectedBlur.apply(surfaceControl,canvas.width,canvas.height,display,regions){applyTransactionToFrame(it)}
      projectedDraw=projectedCompositor && accepted && applyRegionalBlur
@@ -745,7 +705,7 @@ private val screenshotBackdropPaint=Paint(Paint.FILTER_BITMAP_FLAG)
  * distorted content come from the same frame. The detached shader painter's CLEAR
  * and cutouts are isolated in its saveLayer, so they cannot erase the backdrop.
  * No child SurfaceView is attached to this window. Normal live mode is unchanged. */
-internal class ScreenshotGlassView(context:Context,private val clipTopHalf:Boolean=false):View(context){
+internal class ScreenshotGlassView(context:Context):View(context){
  private val painter=FrostSurface(context)
  private var frame:GlassFrame?=null
  private var stamp=0L
@@ -758,7 +718,7 @@ internal class ScreenshotGlassView(context:Context,private val clipTopHalf:Boole
   painter.configure(frame,amount,intensity,inner,rotation,true,angle,true)
   postInvalidateOnAnimation()
  }
- override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);clipBounds=if(clipTopHalf)Rect(0,0,w,h/2) else null;painter.layout(0,0,w,h)}
+ override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);painter.layout(0,0,w,h)}
  override fun onDraw(canvas:Canvas){
   super.onDraw(canvas)
   frame?.let{drawScreenshotBackdrop(canvas,it,width,height)}

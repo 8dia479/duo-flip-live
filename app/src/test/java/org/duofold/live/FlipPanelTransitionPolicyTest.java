@@ -4,52 +4,43 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class FlipPanelTransitionPolicyTest {
-    @Test public void unfoldingRequestsBothPanelsAsSoonAsHingeMoves() {
-        assertEquals(FlipPanelTransitionPolicy.AUTO,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.AUTO, 0f));
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.AUTO, 2f));
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, 45f));
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, 90f));
+    private static final int AUTO = FlipPanelTransitionPolicy.AUTO;
+    private static final int DUAL = FlipPanelTransitionPolicy.DUAL;
+
+    private static int sweep(int mode, float... angles) {
+        for (float angle : angles) mode = FlipPanelTransitionPolicy.next(mode, angle);
+        return mode;
     }
 
-    @Test public void foldingKeepsBothPanelsUntilAlmostClosed() {
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.AUTO, 177f));
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, 45f));
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, 1f));
-        assertEquals(FlipPanelTransitionPolicy.CLOSED,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, .5f));
+    @Test public void midTravelRequestsBothPanelsInEitherDirection() {
+        assertEquals(DUAL, sweep(AUTO, 0f, 5f, 20f));
+        assertEquals(DUAL, sweep(AUTO, 180f, 170f, 150f));
     }
 
-    @Test public void closedPostureReturnsToDualOnOpeningAndAutoAtFlat() {
-        assertEquals(FlipPanelTransitionPolicy.CLOSED,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.CLOSED, 1f));
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.CLOSED, 2f));
-        assertEquals(FlipPanelTransitionPolicy.AUTO,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, 180f));
+    @Test public void restingEndpointsReleaseEvenWhenSensorStopsShort() {
+        assertEquals(AUTO, sweep(AUTO, 90f, 150f, 176f));
+        assertEquals(AUTO, sweep(AUTO, 90f, 30f, 2.5f));
+        assertEquals(AUTO, sweep(AUTO, 176f, 178f));
     }
 
     @Test public void hysteresisPreventsChatterAroundTheEndpoints() {
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, 1f));
-        assertEquals(FlipPanelTransitionPolicy.CLOSED,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, .8f));
-        assertEquals(FlipPanelTransitionPolicy.CLOSED,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.CLOSED, 1.7f));
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.CLOSED, 1.9f));
+        assertEquals(DUAL, sweep(DUAL, 170f));
+        assertEquals(AUTO, sweep(AUTO, 170f));
+        assertEquals(DUAL, sweep(DUAL, 4f));
+        assertEquals(AUTO, sweep(AUTO, 4f));
     }
 
     @Test public void invalidSamplesDoNotChangeTheCurrentState() {
-        assertEquals(FlipPanelTransitionPolicy.DUAL,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.DUAL, Float.NaN));
-        assertEquals(FlipPanelTransitionPolicy.CLOSED,
-                FlipPanelTransitionPolicy.next(FlipPanelTransitionPolicy.CLOSED, 181f));
+        assertEquals(DUAL, sweep(DUAL, Float.NaN, 181f, -1f));
+        assertEquals(AUTO, sweep(AUTO, Float.NaN, 181f, -1f));
+    }
+
+    @Test public void overrideAndStateOutputIsParsed() {
+        assertEquals(4, FlipPanelStateController.activeOverride("Committed state: 4\nBase state: 0\nOverride state: 4"));
+        assertEquals(4, FlipPanelStateController.activeOverride("Override state: DeviceState{identifier=4, name='X'}"));
+        assertEquals(-1, FlipPanelStateController.activeOverride("Committed state: 0\nBase state: 0"));
+        assertEquals(5, FlipPanelStateController.findDualState(
+                "DeviceState{identifier=0, name='CLOSED'}\nDeviceState{identifier=5, name='CONCURRENT_INNER_DEFAULT'}"));
+        assertEquals(-1, FlipPanelStateController.findDualState("DeviceState{identifier=0, name='CLOSED'}"));
     }
 }

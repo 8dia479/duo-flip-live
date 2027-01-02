@@ -20,6 +20,8 @@ internal class FlipSamsungAngleSource(
     private val onStatus: (String) -> Unit,
     private val onDiagnostics: (String) -> Unit,
     private val onCaptureBinder: (IBinder) -> Unit = {},
+    /** Null for read-only screens; the live runtime passes the user's dual-panel choice. */
+    private val panelControl: Boolean? = null,
 ) {
     data class Reading(
         val angle: Float,
@@ -58,8 +60,7 @@ internal class FlipSamsungAngleSource(
     }
     private val timeout = Runnable {
         if (active && binding && binder == null) {
-            binding = false
-            releaseBinding()
+            releaseBinding(users.size <= 1)
             scheduleReconnect(appContext.getString(R.string.flip_hal_bind_timeout))
         }
     }
@@ -69,8 +70,7 @@ internal class FlipSamsungAngleSource(
             main.removeCallbacks(timeout)
             binding = false
             if (!active) {
-                binder = service
-                releaseBinding()
+                releaseBinding(users.isEmpty())
                 return
             }
             binder = service
@@ -89,6 +89,7 @@ internal class FlipSamsungAngleSource(
                     if (!started) disconnectAndRetry("Shizuku user service did not start")
                 }
                 if (started) {
+                    panelControl?.let { sendPanelControl(service, it) }
                     if (pendingPanelAngle.isFinite()) sendPanelStateAngle(pendingPanelAngle)
                     worker?.post(poll)
                 }
@@ -98,9 +99,7 @@ internal class FlipSamsungAngleSource(
         override fun onServiceDisconnected(name: ComponentName) {
             main.post {
                 if (!active) {
-                    binder = null
-                    binding = false
-                    releaseBinding()
+                    releaseBinding(users.isEmpty())
                     return@post
                 }
                 disconnectAndRetry(appContext.getString(R.string.flip_hal_disconnected))
@@ -178,6 +177,7 @@ internal class FlipSamsungAngleSource(
     fun start() {
         if (active || binding) return
         active = true
+        users.add(this)
         reconnectAttempt = 0
         consecutiveReadFailures = 0
         lastSequence = 0L
@@ -214,8 +214,7 @@ internal class FlipSamsungAngleSource(
             Shizuku.bindUserService(nextArgs, connection)
         } catch (error: Exception) {
             main.removeCallbacks(timeout)
-            binding = false
-            releaseBinding()
+            releaseBinding(users.size <= 1)
             Log.w(TAG, "Could not bind Samsung hinge reader", error)
             scheduleReconnect(appContext.getString(R.string.flip_hal_bind_failed))
         }
@@ -235,9 +234,7 @@ internal class FlipSamsungAngleSource(
         if (!active) return
         main.removeCallbacks(timeout)
         main.removeCallbacks(reconnect)
-        binder = null
-        binding = false
-        releaseBinding()
+        releaseBinding(removeService = true)
         consecutiveReadFailures = 0
         scheduleReconnect(message)
     }
@@ -249,7 +246,7 @@ internal class FlipSamsungAngleSource(
 
     /** Keeps the Shizuku device-state controller in sync with the public Android hinge sensor. */
     fun updatePanelAngle(angle: Float) {
-        if (!angle.isFinite() || angle !in 0f..180f) return
+        if (panelControl != true || !angle.isFinite() || angle !in 0f..180f) return
         pendingPanelAngle = angle
         val currentWorker = worker ?: return
         currentWorker.removeCallbacks(panelStateUpdate)
@@ -277,18 +274,30 @@ internal class FlipSamsungAngleSource(
     fun stop() {
         main.removeCallbacks(timeout)
         main.removeCallbacks(reconnect)
-        val wasBound = binder != null || binding
         active = false
-        val currentWorker = worker
-        if (currentWorker != null && binder != null) {
-            currentWorker.post {
-                transact(FlipSensorHalReader.CMD_STOP)
-                main.post { releaseBinding() }
-            }
-        } else if (wasBound) {
-            releaseBinding()
+        users.remove(this)
+        worker?.removeCallbacks(poll)
+        // Every screen and the live runtime share one Shizuku process. Only the last user may
+        // remove it; removal makes the service restore the panel state before it exits.
+        val last = users.isEmpty()
+        val remote = binder
+        if (!last && panelControl != null && remote != null) worker?.post { sendPanelControl(remote, false) }
+        releaseBinding(last)
+    }
+
+    private fun sendPanelControl(remote: IBinder, enabled: Boolean) {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(FlipSensorHalReader.DESCRIPTOR)
+            data.writeInt(if (enabled) 1 else 0)
+            if (remote.transact(FlipSensorHalReader.CMD_SET_PANEL_CONTROL, data, reply, 0)) reply.readException()
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not set dual-panel control", error)
+        } finally {
+            data.recycle()
+            reply.recycle()
         }
-        currentWorker?.removeCallbacks(poll)
     }
 
     private fun ensureWorker() {
@@ -338,11 +347,12 @@ internal class FlipSamsungAngleSource(
         }
     }
 
-    private fun releaseBinding() {
+    /** Without [removeService] the shared process keeps running for its other users. */
+    private fun releaseBinding(removeService: Boolean) {
         val previousArgs = args
         args = null
         binder = null
-        if (previousArgs != null) {
+        if (removeService && previousArgs != null) {
             runCatching { Shizuku.unbindUserService(previousArgs, connection, true) }
                 .onFailure { Log.w(TAG, "Could not unbind Samsung hinge reader", it) }
         }
@@ -353,6 +363,8 @@ internal class FlipSamsungAngleSource(
     }
 
     private companion object {
+        /** Started sources in this process; main thread only. */
+        val users = HashSet<FlipSamsungAngleSource>()
         const val TAG = "DuoFlipHinge"
         const val POLL_INTERVAL_MS = 40L
         const val BIND_TIMEOUT_MS = 10_000L
