@@ -32,8 +32,11 @@ final class CompositorBlurRegions {
    float from=inner?low:1-high,to=inner?high:1-low;
    if(reverse){float old=from;from=1-to;to=1-old;}
    // Radius, alpha, left, top, right, bottom, four corner radii (AOSP JNI layout).
-   regions.add(new float[]{blur,alpha,horizontal?0:from*width,horizontal?from*height:0,
-     horizontal?width:to*width,horizontal?to*height:height,0,0,0,0});
+   float left=horizontal?0:from*width;
+   float top=horizontal?from*height:0;
+   float right=horizontal?width:to*width;
+   float bottom=horizontal?to*height:height;
+   regions.add(new float[]{blur,alpha,left,top,right,bottom,0,0,0,0});
   }
   return regions.toArray(new float[0][]);
  }

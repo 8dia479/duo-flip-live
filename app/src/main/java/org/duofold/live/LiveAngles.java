@@ -5,13 +5,19 @@ import android.graphics.PixelFormat;
 import android.os.*;
 import android.view.*;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArraySet;
 import rikka.shizuku.Shizuku;
 /** Session-scoped wallpaper commands; Binder reads run off the UI thread. */
 public final class LiveAngles {
  public interface Listener { void angle(float value,long nanos); }
- private static final Set<Listener> listeners=new HashSet<>();
- private static float angle=Float.NaN;
- private static long last=0;
+ private static final Set<Listener> listeners=new CopyOnWriteArraySet<>();
+ private static volatile float angle=Float.NaN;
+ private static volatile long last=0;
+ private static volatile float externalAngle=Float.NaN;
+ private static volatile int externalDirection=0;
+ private static float directionAnchor=Float.NaN;
+ /** Only posture-level angles are available, so the renderer should glide between them. */
+ public static volatile boolean coarseSensor=false;
  public static boolean dualActive=false;
  public static String screenshotTrace="Screenshot trace idle";
  public static boolean coverPreview=false;
@@ -26,6 +32,7 @@ public final class LiveAngles {
  public static String mirrorStatus="Inner live mirror idle";
  public static boolean nativeInner=false,continuityNative=false;
  private static volatile LiveAngles current;
+ private static volatile IBinder externalCapture;
  private static int mirrorSerial;
  public interface MirrorCallback {void ready(boolean ok,String status);}
  public static int attachMirror(SurfaceControl parent,int width,int height,MirrorCallback callback){
@@ -48,7 +55,26 @@ public final class LiveAngles {
   LiveAngles self=current;IBinder binder=self==null?null:self.reader;
   if(binder==null || !binder.transact(code,p,r,0))throw new IllegalStateException("Preview helper unavailable");
  }
+ public static void setExternalCaptureBinder(IBinder binder){externalCapture=binder;}
+ public static int externalDirection(){return externalDirection;}
+ public static void publishExternalAngle(float value){
+  if(!Float.isFinite(value)||value<0f||value>180f)return;
+  // Per-frame changes can be tiny; measure direction from an anchor so slow folds still count.
+  if(!Float.isFinite(directionAnchor))directionAnchor=value;
+  else if(Math.abs(value-directionAnchor)>=0.08f){externalDirection=value>directionAnchor?1:-1;directionAnchor=value;}
+  externalAngle=value;
+  long stamp=SystemClock.elapsedRealtime();angle=value;last=stamp;effectAllowed=true;
+  status=String.format(Locale.US,"Flip 6 hinge live · %.1f°",value);
+  for(Listener l:new ArrayList<>(listeners))l.angle(value,stamp*1000000L);
+ }
+ public static void clearExternalAngle(String message){
+  angle=Float.NaN;last=0;externalAngle=Float.NaN;directionAnchor=Float.NaN;externalDirection=0;effectAllowed=true;status=message;
+  long stamp=SystemClock.elapsedRealtimeNanos();
+  for(Listener l:new ArrayList<>(listeners))l.angle(Float.NaN,stamp);
+ }
  public static IBinder captureBinder()throws Exception{
+  IBinder provided=externalCapture;
+  if(provided!=null&&provided.isBinderAlive())return provided;
   LiveAngles self=current;IBinder remote=self==null?null:self.reader;
   if(remote==null)throw new IllegalStateException("Shizuku reader unavailable");
   Parcel p=Parcel.obtain(),r=Parcel.obtain();try{p.writeInterfaceToken(AngleReader.DESCRIPTOR);remote.transact(6,p,r,0);r.readException();return r.readStrongBinder();}finally{p.recycle();r.recycle();}
@@ -59,7 +85,17 @@ public final class LiveAngles {
  public static float currentAngle(){return angle;}
  public static long ageMs(){return last==0?-1:SystemClock.elapsedRealtime()-last;}
  public static boolean fresh(){return last>0 && SystemClock.elapsedRealtime()-last<750;}
- public static void add(Listener l){listeners.add(l);if(fresh())l.angle(angle,last*1000000L);}
+ /** The Flip 6 HAL may stop emitting unchanged angles; retain its last visual pose for a short grace period. */
+ public static boolean effectFresh(){
+  if(fresh())return true;
+  if(!DeviceCompatibility.isFlip6(android.os.Build.MODEL))return false;
+  return LiveEffectFadePolicy.active(ageMs());
+ }
+ public static float effectAlpha(){
+  if(!DeviceCompatibility.isFlip6(android.os.Build.MODEL))return fresh()?1f:0f;
+  return LiveEffectFadePolicy.alpha(ageMs());
+ }
+ public static void add(Listener l){listeners.add(l);if(effectFresh())l.angle(angle,last*1000000L);}
  public static void remove(Listener l){listeners.remove(l);}
  private final RuntimeSettings settings;
  private final Context context; private final Handler main=new Handler(Looper.getMainLooper());
@@ -92,6 +128,7 @@ public final class LiveAngles {
  public boolean isRunning(){return running;}
  public void start(){
   if(running)return;
+  if(DeviceCompatibility.isFlip6(android.os.Build.MODEL)){status="Flip 6 system animation is not verified; use isolated preview";return;}
   if(!RuntimeConsent.ready(context)){status="Review Privacy & controls before enabling animation";return;}
   try{
    if(!PrivilegedAccess.pingBinder()||PrivilegedAccess.checkSelfPermission()!=0)throw new IllegalStateException("Authorize Shizuku or existing root access, then reconnect");

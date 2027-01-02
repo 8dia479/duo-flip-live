@@ -4,6 +4,7 @@ import android.graphics.*
 import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.view.*
+import kotlin.math.pow
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
@@ -208,24 +209,42 @@ internal object DuoGlassShader {
  }
  """.trimIndent()
 }
-@Composable internal fun DuoGlassSurface(angle:Float,amount:Float,intensity:Float,inner:Boolean,rotation:Int,frozenFrame:GlassFrame?=null,reflectedCover:Boolean=false,opaqueContent:Boolean=false,liveFrame:GlassFrame?=null){
+@Composable internal fun DuoGlassSurface(angle:Float,amount:Float,intensity:Float,inner:Boolean,rotation:Int,frozenFrame:GlassFrame?=null,reflectedCover:Boolean=false,opaqueContent:Boolean=false,liveFrame:GlassFrame?=null,flipMode:Boolean=false,renderAlpha:Float=1f){
  // Incoming screenshot-mode content uses the same live SurfaceView as normal mode.
  // Outgoing content and the bounded incoming remap hold use a window-buffer composite.
- val frame=frozenFrame ?: liveFrame ?: GlassFrames.frame
- val running=frozenFrame==null && amount>.003f && LiveAngles.fresh()
+ val running=frozenFrame==null && (if(flipMode)LiveAngles.effectFresh() else amount>.003f && LiveAngles.fresh())
  val context=androidx.compose.ui.platform.LocalContext.current
- DisposableEffect(running){GlassFrames.configure(context);if(running)GlassFrames.acquire();onDispose{if(running)GlassFrames.release()}}
+ val panelDisplayId=androidx.compose.ui.platform.LocalView.current.display?.displayId ?: 0
+ val frame=frozenFrame ?: liveFrame ?: if(flipMode)GlassFrames.frameFor(panelDisplayId) else GlassFrames.frame
+  // Capture the display that actually hosts this renderer. Inferring the
+  // panel from hinge direction can select the other built-in display during
+  // Samsung's cover/inner display remap; then this SurfaceView never acquires
+  // GlassFrames and the original screenshot-backed shader has nothing to draw.
+  // The renderer remains same-panel only: it never projects the other panel.
+  // Do not gate acquisition on the host View's display power state:
+  // during a Flip panel remap that host can briefly report the outgoing panel
+  // while the actual SurfaceView is already attached to the incoming one.
+  // GlassFrames captures each panel that has a registered, powered SurfaceView.
+  val captureTargetDisplayId=if(flipMode)panelDisplayId.takeIf{it in 0..1} ?: -1 else panelDisplayId
+  val captureRunning=running && (!flipMode || captureTargetDisplayId>=0)
+  // Keep the renderer at native full-panel size so its hinge projection and
+  // screenshot coordinates remain identical to main; clip only what is visible.
+  val effectModifier=Modifier.fillMaxSize()
+  DisposableEffect(captureRunning,captureTargetDisplayId){
+   if(captureRunning){GlassFrames.configure(context);GlassFrames.acquire()}
+   onDispose{if(captureRunning)GlassFrames.release()}
+  }
  if(opaqueContent && frozenFrame!=null){
-  AndroidView(factory={ScreenshotGlassView(it)},modifier=Modifier.fillMaxSize(),update={it.configure(frozenFrame,amount,intensity,inner,rotation,angle)})
+  AndroidView(factory={ScreenshotGlassView(it)},modifier=effectModifier,update={it.alpha=renderAlpha;it.configure(frozenFrame,amount,intensity,inner,rotation,angle)})
   return
  }
- if(!reflectedCover && frozenFrame==null && liveFrame==null && !context.getSharedPreferences("standalone",0).getBoolean("dual",false)){
-  AndroidView(factory={PreparedGlassHost(it)},modifier=Modifier.fillMaxSize(),update={it.configure(frame,amount,intensity,inner,rotation,angle)})
+ if(!flipMode && !reflectedCover && frozenFrame==null && liveFrame==null && !context.getSharedPreferences("standalone",0).getBoolean("dual",false)){
+  AndroidView(factory={PreparedGlassHost(it)},modifier=Modifier.fillMaxSize(),update={it.alpha=renderAlpha;it.configure(frame,amount,intensity,inner,rotation,angle)})
   return
  }
- AndroidView(factory={FrostSurface(it,reflectedCover=reflectedCover)},modifier=Modifier.fillMaxSize(),update={it.configure(frame,amount,intensity,inner,rotation,frozenFrame!=null,angle,opaqueContent,if(liveFrame!=null)IncomingGhostDiagnostic.mode else 0)})
+ AndroidView(factory={FrostSurface(it,reflectedCover=reflectedCover,previewFlip=flipMode)},modifier=effectModifier,update={it.alpha=if(flipMode && !inner && (FlipCoverOrientation.turns(it.context,it.display)!=0 || it.display?.displayId==1 && FlipCoverOrientation.phase==FlipCoverCurtain.SWITCHING))1f else renderAlpha;it.configure(frame,amount,intensity,inner,rotation,frozenFrame!=null,angle,opaqueContent,if(liveFrame!=null)IncomingGhostDiagnostic.mode else 0)})
 }
-internal class FrostSurface(context:Context,private val preview:Boolean=false,private val reflectedCover:Boolean=false):SurfaceView(context),SurfaceHolder.Callback {
+internal class FrostSurface(context:Context,private val preview:Boolean=false,private val reflectedCover:Boolean=false,private val previewFlip:Boolean=false):SurfaceView(context),SurfaceHolder.Callback {
  private val projectedBlur=ProjectedSystemGlassBlur(context)
  private var projectedDraw=false
  private var systemDraw=false
@@ -239,10 +258,12 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
  private var angleListening=false
  private var paintedEffect=false
  private var fallbackReason=""
+ private fun angleFresh()=if(previewFlip)LiveAngles.effectFresh() else LiveAngles.fresh()
+ private fun captureRotation()=if(previewFlip)FlipPreviewPolicy.captureRotation(display?.rotation ?: rotation) else rotation
  private fun fallback(reason:String){if(reason!=fallbackReason){if(!inner)CoverStartupTrace.event("FALLBACK ${reason.ifEmpty{"cleared"}}; angle=$targetAngle; amount=$amount");if(reason.isNotEmpty() || fallbackReason.isNotEmpty())RecoveryLog.add("Glass fallback ${if(inner) "inner" else "cover"}: ${reason.ifEmpty{"cleared"}}; angle=$targetAngle; amount=$amount");fallbackReason=reason}}
  private val clearGuard=object:Runnable{override fun run(){
   if(!holder.surface.isValid)return
-  if(paintedEffect && (!LiveAngles.fresh() || !LiveAngles.effectAllowed || (!inner && targetAngle<=0f))){
+  if(paintedEffect && ((!previewFlip && !angleFresh()) || !LiveAngles.effectAllowed || (!inner && targetAngle<=0f && !previewFlip))){
    amount=0f;renderedAngle=Float.NaN;requestDraw()
   }
   postDelayed(this,100)
@@ -260,7 +281,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   val w=maxOf(1,width/divisor)*factor;val h=maxOf(1,height/divisor)*factor
   if(w!=bufferWidth || h!=bufferHeight){bufferWidth=w;bufferHeight=h;holder.setFixedSize(w,h)}
  }
- override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);updateBufferSize()}
+ override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);clipBounds=null;updateBufferSize()}
  private val angleListener=LiveAngles.Listener { value,_ ->
   if(!preparedStandby && value.isFinite() && value!=targetAngle){targetAngle=value;requestDraw()}
  }
@@ -288,7 +309,27 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    canvas.drawRenderNode(aaNode)
   }catch(e:Exception){RecoveryLog.add("Edge AA fallback to lightweight: ${e.javaClass.simpleName}: ${e.message}");canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)}
  }
+ /** Redraw a sideways second-display cover upright: opaque, and scaled to hide the near-square gap. */
+ private fun turnCover(canvas:Canvas,turns:Int){
+  canvas.drawColor(Color.BLACK)
+  val w=width.toFloat();val h=height.toFloat()
+  canvas.translate(w/2f,h/2f);canvas.rotate(90f*turns)
+  if(turns%2==1){val fill=maxOf(w/h,h/w);canvas.scale(fill,fill)}
+  canvas.translate(-w/2f,-h/2f)
+ }
+ /** Duo's hinge shading needs no screen content, so it also works over the keyguard. */
+ private fun drawFlipShade(canvas:Canvas){
+  val horizontal=rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_270
+  val reversed=rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_180
+  val colors=IntArray(65){i->var x=i/64f;if(reversed)x=1f-x;Color.argb((255*DuoShadeCurve.alpha(amount,if(inner)1f-2f*x else x,intensity)).toInt(),0,0,0)}
+  paint.shader=LinearGradient(0f,0f,if(horizontal)0f else width.toFloat(),if(horizontal)height.toFloat() else 0f,colors,null,Shader.TileMode.CLAMP)
+  canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+  paint.shader=null
+ }
  private var bitmap:Bitmap?=null
+ private var turnedImageAt=0L
+ private var curtainMoving=false
+ private var lastGoodFlipFrame:GlassFrame?=null
  private var classic=false
  private var readinessGeneration=0
  private var readinessPending=false
@@ -296,7 +337,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
  private var lastReadyEndpoint=-1L
  /** Tie readiness to this SurfaceView's next buffer, not its parent UI draw. */
  private fun trackReadyFrame(rendered:GlassFrame?,endpoint:Boolean){
-  if(preparedStandby || preview || frozen || readinessPending)return
+  if(preparedStandby || preview || previewFlip || frozen || readinessPending)return
   if(!inner){
    if((!CoverStartupTrace.needsCommit() && !PreviewTransition.needsCoverCommit()) || reflectedCover || display?.displayId!=0 || rendered==null || rendered.stamp==lastReadyCapture || rendered.physicalId!=CoverBridge.identity(display) || rendered.width!=width || rendered.height!=height)return
    val gen=readinessGeneration;val episode=CoverStartupTrace.episode
@@ -360,18 +401,27 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   frameQueued=false
   if(holder.surface.isValid && dirty){
    dirty=false
-   if(!preparedStandby && !preview && targetAngle.isFinite() && LiveAngles.fresh()){
+   // HAL samples arrive around every 40 ms. Interpolate them on every
+   // display vsync so the glass motion stays fluid at 60/120 Hz instead of
+   // exposing the sensor's lower and occasionally irregular sample cadence.
+   if(!preparedStandby && !preview && targetAngle.isFinite() && angleFresh()){
     val dt=if(lastFrameNanos==0L)8.33f else ((now-lastFrameNanos)/1_000_000f).coerceIn(1f,50f)
     if(!renderedAngle.isFinite() && !inner && targetAngle<=12f && context.getSharedPreferences("standalone",0).getBoolean("window_reveal_v2",true) && context.getSharedPreferences("standalone",0).getBoolean("startup_easing",true))renderedAngle=0f
-    renderedAngle=FrameSmoothing.step(renderedAngle,targetAngle,dt,smoothingMs)
+    // DuoLiveShade already smooths Flip HAL samples at 30 ms on Compose vsync.
+    // Do not apply the Fold-oriented 120 ms filter a second time here: that
+    // stacked filter makes the physical panel animation visibly trail the hinge.
+    renderedAngle=if(previewFlip)targetAngle.coerceIn(0f,180f)
+      else FrameSmoothing.step(renderedAngle,targetAngle,dt,smoothingMs)
     hingeAngle=renderedAngle
     val normal=DuoShadeCurve.progress(renderedAngle,inner,openThreshold)
-    amount=if(inner && !frozen && !reflectedCover)MotionGlass.innerAmount(normal,targetAngle>=FoldThreshold.sanitize(openThreshold),record=true)
+    amount=if(previewFlip)normal
+      else if(inner && !frozen && !reflectedCover)MotionGlass.innerAmount(normal,targetAngle>=FoldThreshold.sanitize(openThreshold),record=true)
       else if(inner && targetAngle>=FoldThreshold.sanitize(openThreshold))0f else normal
    }
    lastFrameNanos=now
    drawFrame()
-   if(!preparedStandby && !preview && LiveAngles.fresh() && targetAngle.isFinite() && (kotlin.math.abs(renderedAngle-targetAngle)>=.01f || inner && MotionGlass.returning()))requestDraw()
+   if(curtainMoving)requestDraw()
+   if(!preparedStandby && !preview && angleFresh() && targetAngle.isFinite() && (kotlin.math.abs(renderedAngle-targetAngle)>=.01f || inner && MotionGlass.returning()))requestDraw()
   }
  }
  private fun requestDraw(){dirty=true;if(!frameQueued && holder.surface.isValid){frameQueued=true;choreographer.postFrameCallback(vsync)}}
@@ -382,11 +432,30 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
  init{setZOrderOnTop(true);holder.setFormat(PixelFormat.TRANSLUCENT);holder.addCallback(this);importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
   try{classic=ScreenshotRenderPolicy.classic(context.getSharedPreferences("standalone",0).getString("animation_style","duo"),context.getSharedPreferences("standalone",0).getString("animation_mode","windowed"),context.getSharedPreferences("standalone",0).getBoolean("dual",false));program=RuntimeShader(if(classic)ClassicGlassShader.source else DuoGlassShader.source)}catch(e:Exception){RecoveryLog.add("Glass shader compilation failed: ${e.message}")}
  }
- fun configure(next:GlassFrame?,amount:Float,intensity:Float,inner:Boolean,rotation:Int,frozen:Boolean=false,angle:Float=Float.NaN,opaqueContent:Boolean=false,diagnosticMode:Int=0){if(this.inner!=inner){
+ fun configure(next:GlassFrame?,amount:Float,intensity:Float,inner:Boolean,rotation:Int,frozen:Boolean=false,angle:Float=Float.NaN,opaqueContent:Boolean=false,diagnosticMode:Int=0){
+  // The Compose host may keep its original display association while Samsung
+  // remaps the physical panel underneath the retained overlay. Resolve capture
+  // against this renderer View on every update, not only when its Surface is
+  // first created; this keeps the incoming inner-panel capture on the same
+  // logical display as the actual glass renderer.
+  if(previewFlip && !preview){
+   val rendererDisplayId=display?.displayId
+   if(rendererDisplayId!=null && rendererDisplayId in 0..1){
+    // Register the SurfaceView's current display before requesting capture.
+    // A Flip handoff can move this retained view without recreating its
+    // SurfaceControl; stale display metadata makes the capture worker reject
+    // the only valid exclusion surface and fall back to the moving-line effect.
+    if(holder.surface.isValid)GlassFrames.surface(this,surfaceControl)
+   }
+  }
+  if(this.inner!=inner){
    readinessGeneration++;readinessPending=false;lastReadyCapture=-1;lastReadyEndpoint=-1
    bitmap=null
   }
-  if(angle.isFinite() && (preparedStandby || revealPreparedDraw))targetAngle=angle
+  // Flip's retained renderer does not register the legacy LiveAngles listener.
+  // Its Compose owner supplies the current hinge angle on every configure call,
+  // so keep targetAngle synchronized here instead of retaining a standby sample.
+  if(angle.isFinite() && (previewFlip || preparedStandby || revealPreparedDraw))targetAngle=angle
   this.diagnosticMode=diagnosticMode;this.opaqueContent=opaqueContent;this.hingeAngle=angle;this.frozen=frozen;frame=next;this.amount=amount;this.intensity=intensity;this.inner=inner;this.rotation=rotation
   smoothingMs=FrameSmoothing.sanitize(context.getSharedPreferences("standalone",0).getFloat("smoothing_ms",FrameSmoothing.DEFAULT_MS))
   openThreshold=context.getSharedPreferences("standalone",0).getFloat("open_threshold",172f)
@@ -394,15 +463,15 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   if(selected!=classic){classic=selected;bitmap=null;program=runCatching{RuntimeShader(if(classic)ClassicGlassShader.source else DuoGlassShader.source)}.getOrElse{RecoveryLog.add("Glass shader compilation failed: ${it.message}");null}}
   requestDraw()}
  override fun surfaceCreated(h:SurfaceHolder){
-  if(!preview)MotionGlass.add(motionListener)
+  if(!preview && !previewFlip)MotionGlass.add(motionListener)
   if(!preparedStandby && !preview && !reflectedCover && display?.displayId==0)HandoffStartupTrace.event("SURFACE_CREATED","view=${width}x${height}; inner=$inner")
   if(!preview){
    GlassFrames.surface(this,surfaceControl)
    if(!preparedStandby && !reflectedCover)GlassFrames.requestFreshCapture()
-   if(!reflectedCover && context.getSharedPreferences("standalone",0).getBoolean("cover_preview",true) && !context.getSharedPreferences("standalone",0).getBoolean("dual",false))PreviewTransition.markAnimation(surfaceControl)
+   if(!previewFlip && !reflectedCover && context.getSharedPreferences("standalone",0).getBoolean("cover_preview",true) && !context.getSharedPreferences("standalone",0).getBoolean("dual",false))PreviewTransition.markAnimation(surfaceControl)
    smoothingMs=FrameSmoothing.sanitize(context.getSharedPreferences("standalone",0).getFloat("smoothing_ms",FrameSmoothing.DEFAULT_MS))
   openThreshold=context.getSharedPreferences("standalone",0).getFloat("open_threshold",172f)
-   if(!angleListening){angleListening=true;LiveAngles.add(angleListener)}
+   if(!previewFlip && !angleListening){angleListening=true;LiveAngles.add(angleListener)}
   }
   updateBufferSize();preferFastRefresh();requestDraw()
   if(!preview){removeCallbacks(clearGuard);postDelayed(clearGuard,100)}
@@ -415,11 +484,11 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   if(!preview){
    GlassFrames.surface(this,surfaceControl)
    if(!preparedStandby && !reflectedCover){if(context.getSharedPreferences("standalone",0).getBoolean("dual",false))GlassFrames.requestFreshCapture() else GlassFrames.outputReady()}
-   if(!reflectedCover && context.getSharedPreferences("standalone",0).getBoolean("cover_preview",true) && !context.getSharedPreferences("standalone",0).getBoolean("dual",false))PreviewTransition.markAnimation(surfaceControl)
+   if(!previewFlip && !reflectedCover && context.getSharedPreferences("standalone",0).getBoolean("cover_preview",true) && !context.getSharedPreferences("standalone",0).getBoolean("dual",false))PreviewTransition.markAnimation(surfaceControl)
   }
   preferFastRefresh();requestDraw()
  }
- override fun surfaceDestroyed(h:SurfaceHolder){projectedBlur.clear();outputWidth=0;outputHeight=0;outputFormat=0;MotionGlass.remove(motionListener);if(!preparedStandby && !preview && !reflectedCover && display?.displayId==0)HandoffStartupTrace.event("SURFACE_DESTROYED","inner=$inner",false);removeCallbacks(clearGuard);paintedEffect=false;fallback("");readinessGeneration++;readinessPending=false;lastReadyCapture=-1;lastReadyEndpoint=-1;if(angleListening){LiveAngles.remove(angleListener);angleListening=false};targetAngle=Float.NaN;renderedAngle=Float.NaN;lastFrameNanos=0L;choreographer.removeFrameCallback(vsync);frameQueued=false;appliedRate=0f;if(!preview){PreviewTransition.forgetAnimation(surfaceControl);GlassFrames.surface(this,null)};bitmap=null;frame=null;paint.shader=null;aaNode.discardDisplayList();aaNode.setRenderEffect(null);edgeEffectKey=""}
+ override fun surfaceDestroyed(h:SurfaceHolder){projectedBlur.clear();outputWidth=0;outputHeight=0;outputFormat=0;if(!previewFlip)MotionGlass.remove(motionListener);if(!preparedStandby && !preview && !reflectedCover && display?.displayId==0)HandoffStartupTrace.event("SURFACE_DESTROYED","inner=$inner",false);removeCallbacks(clearGuard);paintedEffect=false;fallback("");readinessGeneration++;readinessPending=false;lastReadyCapture=-1;lastReadyEndpoint=-1;if(angleListening){LiveAngles.remove(angleListener);angleListening=false};targetAngle=Float.NaN;renderedAngle=Float.NaN;lastFrameNanos=0L;choreographer.removeFrameCallback(vsync);frameQueued=false;appliedRate=0f;if(!previewFlip)PreviewTransition.forgetAnimation(surfaceControl);if(!preview)GlassFrames.surface(this,null);bitmap=null;frame=null;paint.shader=null;aaNode.discardDisplayList();aaNode.setRenderEffect(null);edgeEffectKey=""}
  /** Reuse the exact shader painter in a normal window View, without attaching this SurfaceView. */
  fun drawEmbedded(canvas:Canvas){drawFrame(canvas)}
  private fun drawFrame(windowCanvas:Canvas?=null){
@@ -436,17 +505,29 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    var applyRegionalBlur=false
    projectedDraw=false
    val rendering=GlassRenderOptions.mode(context)
-   val regionalCompositor=(rendering=="system" || rendering=="system_projected") && windowCanvas==null && !preview && !frozen && !reflectedCover && !preparedStandby
-   val projectedCompositor=regionalCompositor && rendering=="system_projected"
+   val deviceLocked=previewFlip && context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+   // Never show an image captured while unlocked on top of the lock screen.
+   fun flipUsable(f:GlassFrame)=FlipPreviewPolicy.frameAllowed(f.locked,deviceLocked)
+   if(lastGoodFlipFrame?.let{flipUsable(it)}==false)lastGoodFlipFrame=null
+   val safeFrame=frame?.takeIf{!previewFlip || preview || frozen || flipUsable(it)}
+   // The lock screen itself can be captured, but PIN entry is protected. Without a usable
+   // image, fall back to Samsung's compositor background blur plus the hinge shading.
+   val keyguardLocked=deviceLocked && run{
+    val current=Point();display?.getRealSize(current)
+    listOfNotNull(safeFrame,lastGoodFlipFrame).none{it.displayId==display?.displayId && it.rotation==captureRotation() &&
+     GlassFramePolicy.usableFlipCache(it.stamp,SystemClock.elapsedRealtime(),it.width,it.height,current.x,current.y)}
+   }
+   val regionalCompositor=(rendering=="system" || rendering=="system_projected" || keyguardLocked) && windowCanvas==null && !preview && !frozen && !reflectedCover && !preparedStandby
+   val projectedCompositor=regionalCompositor && rendering=="system_projected" && !keyguardLocked
    if(!regionalCompositor)projectedBlur.clear()
    try{
     systemDraw=false
-    val compositor=regionalCompositor && rendering=="system"
+    val compositor=regionalCompositor && (rendering=="system" || keyguardLocked)
     canvas.drawColor(Color.TRANSPARENT,PorterDuff.Mode.CLEAR)
     if(windowCanvas==null)canvas.scale(canvas.width.toFloat()/width,canvas.height.toFloat()/height)
     if(diagnosticMode!=0 && windowCanvas==null && !preview && !frozen && display?.displayId==IncomingAnimationFrame.captureDisplay){
      val captured=frame;val current=Point();display?.getRealSize(current)
-     if(captured!=null && captured.displayId==display?.displayId && captured.rotation==rotation && LiveAngles.fresh() && LiveAngles.effectAllowed && GlassFramePolicy.usable(captured.stamp,SystemClock.elapsedRealtime(),captured.width,captured.height,current.x,current.y)){
+     if(captured!=null && captured.displayId==display?.displayId && captured.rotation==captureRotation() && angleFresh() && LiveAngles.effectAllowed && GlassFramePolicy.usable(captured.stamp,SystemClock.elapsedRealtime(),captured.width,captured.height,current.x,current.y)){
       val seam=RenderQuality.seam(context.getSharedPreferences("standalone",0).getFloat("seam_offset",.07f))
       IncomingGhostDiagnostic.draw(canvas,captured,width,height,inner,rotation,seam,diagnosticMode)
      }
@@ -458,12 +539,21 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      frame?.let{cover->if(PreviewExpansionPolicy.fresh(cover.stamp,SystemClock.elapsedRealtime()))canvas.drawBitmap(cover.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),basePaint)}
     }
     if(preview && frame!=null)canvas.drawBitmap(frame!!.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),null)
-    if(amount<=.003f || (!preview && (!LiveAngles.fresh() || !LiveAngles.effectAllowed || (!inner && targetAngle<=0f)))){
+    val coverTurns=if(previewFlip && !preview && !inner && windowCanvas==null)FlipCoverOrientation.turns(context,display) else 0
+    // The turned image replaces the sideways one, so it must also be there at rest and between captures.
+    // Never an image from an earlier fold.
+    val turnedFrame=if(coverTurns==0 || keyguardLocked)null else (safeFrame ?: lastGoodFlipFrame)?.takeIf{it.displayId==display?.displayId && it.rotation==captureRotation() && SystemClock.elapsedRealtime()-it.stamp<10_000L}
+    if(turnedFrame==null)turnedImageAt=0L else if(turnedImageAt==0L)turnedImageAt=SystemClock.elapsedRealtime()
+    if(turnedFrame!=null){
+     turnCover(canvas,coverTurns)
+     canvas.drawBitmap(turnedFrame.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),basePaint)
+    }
+    if(amount<=.003f || (!preview && ((!previewFlip && !angleFresh()) || !LiveAngles.effectAllowed || (!inner && targetAngle<=0f && !previewFlip)))){
      paintedEffect=false;fallback("")
-     endpoint=!preview && inner && LiveAngles.fresh() && LiveAngles.effectAllowed && targetAngle.isFinite() && targetAngle>=FoldThreshold.sanitize(openThreshold)
+     endpoint=!preview && inner && angleFresh() && LiveAngles.effectAllowed && targetAngle.isFinite() && targetAngle>=FoldThreshold.sanitize(openThreshold)
      if(endpoint){
       val current=Point();display?.getRealSize(current)
-      val content=frame
+      val content=safeFrame
       if(content!=null && GlassFramePolicy.usable(content.stamp,SystemClock.elapsedRealtime(),content.width,content.height,current.x,current.y))rendered=content else endpoint=false
      }
      return@runCatching
@@ -471,20 +561,49 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     paintedEffect=true
     val size=Point()
     if(!preview && !frozen)CoverBridge.size(display,size)
-    val live=frame
-    val liveValid=live!=null && (preview || frozen || ((live.displayId<0||live.displayId==display?.displayId)&&live.physicalId==CoverBridge.identity(display)&&live.rotation==rotation&&GlassFramePolicy.usable(live.stamp,SystemClock.elapsedRealtime(),live.width,live.height,size.x,size.y)))
+    val live=safeFrame
+    // On Flip 6, capture is explicitly requested from the display hosting
+    // this renderer. During Samsung's panel remap, getUniqueId() can describe
+    // the remapped logical display differently from the capture service's
+    // physicalId. The matched displayId is therefore the authoritative
+    // same-panel check; retain rotation and geometry/freshness validation.
+    val samePanelIdentity=if(previewFlip) live?.displayId==display?.displayId
+      else live?.physicalId==CoverBridge.identity(display)
+    val samePanelFrame=live!=null &&
+     (live.displayId<0 || live.displayId==display?.displayId) &&
+     samePanelIdentity &&
+     live.rotation==captureRotation() &&
+     GlassFramePolicy.usable(live.stamp,SystemClock.elapsedRealtime(),live.width,live.height,size.x,size.y)
+    // Never project the inner-display screenshot onto the cover panel.
+    // The cover's own launcher/home screen remains the compositor backdrop.
+    if(previewFlip && samePanelFrame)lastGoodFlipFrame=live
+    val cachedFlipFrame=if(previewFlip)lastGoodFlipFrame?.takeIf{
+     it.displayId==display?.displayId && it.rotation==captureRotation() &&
+      GlassFramePolicy.usableFlipCache(it.stamp,SystemClock.elapsedRealtime(),it.width,it.height,size.x,size.y)
+    } else null
+    val liveValid=live!=null && (preview || frozen || samePanelFrame)
     if(compositor && !projectedBlur.unavailable){
      applyRegionalBlur=true
      systemDraw=true;fallback("")
      if(liveValid)rendered=live
+     if(previewFlip && keyguardLocked)drawFlipShade(canvas)
      // Transparent buffer lets the compositor blur underlying app content.
      // Valid capture remains required by the existing handoff readiness protocol.
      return@runCatching
     }
-    val bridge=if(!liveValid && !preview && !frozen && !inner && !reflectedCover && display?.displayId==0 && !context.getSharedPreferences("standalone",0).getBoolean("dual",false))CoverBridge.forDisplay(display) else null
-    val f=if(liveValid)live else bridge
-    val fresh=liveValid || bridge!=null
+    val bridge=if(!liveValid && !preview && !frozen && inner && !reflectedCover && display?.displayId==0 && !context.getSharedPreferences("standalone",0).getBoolean("dual",false))CoverBridge.forDisplay(display) else null
+    // Brief capture gaps during a same-panel remap reuse the last validated
+    // frame only while its display, rotation and physical size still match.
+    val f=if(liveValid)live else if(previewFlip)cachedFlipFrame else bridge
+    val fresh=liveValid || cachedFlipFrame!=null || bridge!=null
     val shader=program
+    if(previewFlip && rendering=="normal" && (f==null || shader==null)){
+     // Without a capture (lock screen, protected app, first frame) keep the fold visible
+     // through the reference shading alone; projection resumes with the next valid frame.
+     drawFlipShade(canvas)
+     fallback(if(shader==null)"shader unavailable; waiting for renderer" else "capture unavailable; shading only")
+     return@runCatching
+    }
     if(fresh && shader!=null && f!=null){
      fallback("")
      if(bitmap!==f.bitmap){
@@ -499,9 +618,11 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
        shader.setInputShader("mip$i",map)
       }
      }
-     val fallback=inner && f.width.toFloat()/f.height<.7f
+     // The Flip inner panel folds across its middle, exactly like the Fold inner panel
+     // turned 90 degrees: the half above the hinge moves and the other half stays clean.
+     val fallback=!previewFlip && FlipPreviewPolicy.singlePanelFallback(inner,width,height)
      // Match the live cover mirror exactly so blur never jumps between two content crops.
-     val projectedCover=!inner && minOf(f.width,f.height).toFloat()/maxOf(f.width,f.height)>.7f
+     val projectedCover=!inner && (f.width!=size.x || f.height!=size.y)
      val fit=if(projectedCover)LiveMirrorLayout.fill(f.bitmap.width,f.bitmap.height,width,height) else null
      val scale=fit?.get(0) ?: if(fallback)minOf(width.toFloat()/f.bitmap.width,height.toFloat()/f.bitmap.height) else 0f
      val ew=if(fallback || projectedCover)f.bitmap.width*scale else width.toFloat();val eh=if(fallback || projectedCover)f.bitmap.height*scale else height.toFloat()
@@ -511,20 +632,29 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      if(classic)shader.setFloatUniform("classicPreset",if(classicPreset)1f else 0f)
      val aaMode=if(quality.getBoolean("antialias_enabled",true))RenderQuality.aaMode(quality.getInt("antialias_method_v2",0)) else 0
      shader.setFloatUniform("aaStrength",if(quality.getBoolean("antialias_enabled",true))RenderQuality.antialias(quality.getFloat("antialias_strength",.35f)) else 0f)
-     shader.setFloatUniform("blurStrength",if(rendering=="projection" || rendering=="system" || rendering=="system_projected")0f else if(classicPreset)1.875f else RenderQuality.blur(quality.getFloat("blur_strength",.3f)))
-     shader.setFloatUniform("earlyStretch",quality.getFloat(if(inner)"inner_early_stretch" else "early_stretch",if(inner).9f else 2.7f).let{if(it.isFinite())it.coerceIn(0f,3f) else if(inner).9f else 2.7f})
-     shader.setFloatUniform("endStretch",if(quality.getBoolean(if(inner)"inner_enhanced_end_stretch" else "enhanced_end_stretch",true))quality.getFloat(if(inner)"inner_end_stretch" else "end_stretch",if(inner).6f else 1.25f).let{if(it.isFinite())it.coerceIn(if(inner)0f else .8f,1.5f) else if(inner).6f else 1.25f} else .8f)
-     val verticalCompression=quality.getFloat(if(inner)"inner_vertical_compression" else "cover_vertical_compression",if(inner).4f else .9f).let{if(it.isFinite())it.coerceIn(0f,2f) else if(inner).4f else .9f}
+     val configuredBlur=RenderQuality.blur(quality.getFloat("blur_strength",.3f))
+     // The source renderer's 72px glass radius was too restrained on the Flip
+     // at its Fold-oriented defaults; preserve user settings above stronger floors.
+     val effectiveBlur=if(previewFlip)maxOf(1.65f,configuredBlur) else configuredBlur
+     shader.setFloatUniform("blurStrength",if(rendering=="projection" || rendering=="system" || rendering=="system_projected")0f else if(classicPreset)1.875f else effectiveBlur)
+     val configuredEarlyStretch=quality.getFloat(if(inner)"inner_early_stretch" else "early_stretch",if(inner).9f else 2.7f).let{if(it.isFinite())it.coerceIn(0f,3f) else if(inner).9f else 2.7f}
+     val effectiveEarlyStretch=if(previewFlip && inner)maxOf(2f,configuredEarlyStretch) else configuredEarlyStretch
+     shader.setFloatUniform("earlyStretch",effectiveEarlyStretch)
+     val configuredEndStretch=if(quality.getBoolean(if(inner)"inner_enhanced_end_stretch" else "enhanced_end_stretch",true))quality.getFloat(if(inner)"inner_end_stretch" else "end_stretch",if(inner).6f else 1.25f).let{if(it.isFinite())it.coerceIn(if(inner)0f else .8f,1.5f) else if(inner).6f else 1.25f} else .8f
+     val effectiveEndStretch=if(previewFlip && inner)maxOf(.8f,configuredEndStretch) else configuredEndStretch
+     shader.setFloatUniform("endStretch",effectiveEndStretch)
+     val configuredVerticalCompression=quality.getFloat(if(inner)"inner_vertical_compression" else "cover_vertical_compression",if(inner).4f else .9f).let{if(it.isFinite())it.coerceIn(0f,2f) else if(inner).4f else .9f}
+     val verticalCompression=if(previewFlip)maxOf(1.15f,configuredVerticalCompression) else configuredVerticalCompression
      shader.setFloatUniform("verticalCompression",if(classicPreset && inner)(verticalCompression*1.375f).coerceAtMost(2f) else verticalCompression)
      shader.setFloatUniform("startupEasing",if(quality.getBoolean(if(inner)"inner_startup_easing" else "startup_easing",true))1f else 0f)
      shader.setFloatUniform("windowReveal",if(quality.getBoolean("window_reveal_v2",true))1f else 0f)
      shader.setFloatUniform("reflectedCover",if(reflectedCover)1f else 0f)
      shader.setFloatUniform("seamOffset",RenderQuality.seam(quality.getFloat("seam_offset",.07f)))
-     shader.setFloatUniform("opaqueContent",if(opaqueContent)1f else 0f)
+     shader.setFloatUniform("opaqueContent",if(opaqueContent || coverTurns!=0)1f else 0f)
      shader.setFloatUniform("texSize",f.bitmap.width.toFloat(),f.bitmap.height.toFloat())
      shader.setFloatUniform("origin",if(fallback)width-ew else 0f,if(fallback)(height-eh)/2f else 0f)
      shader.setFloatUniform("sampleScale",if(projectedCover)width/ew else 1f,if(projectedCover)height/eh else 1f)
-     if(!preview && !frozen)MotionGlass.offset(rotation,motionOffset,inner || reflectedCover) else {motionOffset[0]=0f;motionOffset[1]=0f}
+     if(!preview && !previewFlip && !frozen)MotionGlass.offset(rotation,motionOffset,inner || reflectedCover) else {motionOffset[0]=0f;motionOffset[1]=0f}
      shader.setFloatUniform("motionOffset",motionOffset[0],motionOffset[1])
      shader.setFloatUniform("sampleOffset",if(fit!=null)-fit[1]/ew else 0f,if(fit!=null)-fit[2]/eh else 0f)
      shader.setFloatUniform("extent",if(projectedCover)width.toFloat() else ew,if(projectedCover)height.toFloat() else eh);shader.setFloatUniform("progress",amount.coerceIn(0f,1f));shader.setFloatUniform("intensity",if(regionalCompositor)0f else if(classicPreset)maxOf(1.8f,intensity)*.7f else intensity)
@@ -535,11 +665,14 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      shader.setFloatUniform("inner",if(inner)1f else 0f);shader.setFloatUniform("fallback",if(fallback)1f else 0f)
      shader.setFloatUniform("horizontal",if(rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_270)1f else 0f)
      shader.setFloatUniform("reverse",if(rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_180)1f else 0f)
-     paint.shader=shader;drawGlass(canvas,aaMode,RenderQuality.antialias(quality.getFloat("antialias_strength",.35f)))
+     paint.shader=shader
+     // Never clip the canvas: the shader itself keeps the inner half beyond the hinge
+     // clean, and the cover panel always moves as one whole.
+     drawGlass(canvas,aaMode,RenderQuality.antialias(quality.getFloat("antialias_strength",.35f)))
      if(regionalCompositor)applyRegionalBlur=true
      if(bridge!=null){
       bridgeDraw=true
-      HandoffStartupTrace.event("BRIDGE_DRAW","outgoing=${bridge.physicalId}; cover view=${width}x${height}; temporary projected glass")
+      HandoffStartupTrace.event("BRIDGE_DRAW","outgoing=${bridge.physicalId}; incoming inner view=${width}x${height}; temporary projected glass")
      }
      if(bridge==null && !preview && !frozen && f.width==size.x && f.height==size.y && (inner || (width==size.x && height==size.y)))rendered=f
     }else{
@@ -547,12 +680,22 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      // Honest, live black-fade fallback; never leave stale captured content visible.
      val horizontal=rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_270
      val reversed=rotation==Surface.ROTATION_90||rotation==Surface.ROTATION_180
-     val colors=IntArray(65){i->var x=i/64f;if(reversed)x=1f-x;val edge=if(inner)1f-2*x else x;Color.argb((255*DuoShadeCurve.alpha(amount,edge,intensity)).toInt(),0,0,0)}
-     paint.shader=LinearGradient(0f,0f,if(horizontal)0f else width.toFloat(),if(horizontal)height.toFloat() else 0f,colors,null,Shader.TileMode.CLAMP)
-     canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+     if(previewFlip){
+      // Never substitute the moving-line fallback for the real Duo shader.
+      // Keep protected or uncaptured content untouched until a valid frame arrives.
+     }else{
+      val colors=IntArray(65){i->var x=i/64f;if(reversed)x=1f-x;val edge=if(inner)1f-2*x else x;Color.argb((255*DuoShadeCurve.alpha(amount,edge,intensity)).toInt(),0,0,0)}
+      paint.shader=LinearGradient(0f,0f,if(horizontal)0f else width.toFloat(),if(horizontal)height.toFloat() else 0f,colors,null,Shader.TileMode.CLAMP)
+      canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+     }
     }
    }finally{
     // Synchronize the owned blur child with the projected buffer, including clear/fallback frames.
+    // Last, above every drawing path and early return.
+    val coverPanel=previewFlip && !preview && !frozen && !inner && windowCanvas==null
+    val curtain=if(coverPanel)FlipCoverOrientation.curtain(context,display,turnedImageAt) else 0f
+    if(curtain>0f)canvas.drawColor(Color.argb((curtain*255f).toInt(),0,0,0))
+    curtainMoving=coverPanel && display?.displayId==1 && FlipCoverOrientation.covering
     if(regionalCompositor){
      val quality=context.getSharedPreferences("standalone",0)
      val progress=if(inner)amount else if(hingeAngle.isFinite())hingeAngle/90f else amount*110f/90f

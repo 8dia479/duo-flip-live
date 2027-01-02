@@ -155,6 +155,7 @@ class MainActivity:ComponentActivity(){
        Text("Duo Fold Live",style=MaterialTheme.typography.headlineLarge)
        Text("Make every fold feel fluid.",style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
        Toggle("Enable animation",enabled){
+        
         if(it && !RuntimeConsent.ready(this@MainActivity)){startActivity(Intent(this@MainActivity,PrivacyActivity::class.java))}
         else if(it && (!Settings.canDrawOverlays(this@MainActivity) || StandaloneService.instance==null)){
          startActivity(Intent(this@MainActivity,SetupActivity::class.java).putExtra("repair",true))
@@ -175,6 +176,7 @@ class MainActivity:ComponentActivity(){
         Text("Allow up to 35 seconds. If the helpers still time out, stop and start Shizuku, then return here.",style=MaterialTheme.typography.bodySmall)
        }
       }
+      OutlinedButton(onClick={startActivity(Intent(this@MainActivity,FlipPreviewActivity::class.java))}){Text("Experimental Flip preview (no system changes)")}
       DeviceProfileChoice{startActivity(Intent(this@MainActivity,SetupActivity::class.java).putExtra("repair",true))}
       if(supportBanner){
        SettingsCard("Enjoying Duo Fold Live?","Your support helps fund more updates. Always optional."){

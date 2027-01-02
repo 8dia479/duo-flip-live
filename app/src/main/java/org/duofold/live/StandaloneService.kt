@@ -90,18 +90,99 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
     var status="Service starting"; private set
     private fun note(message:String){status=message;history.addLast("${SystemClock.uptimeMillis()} $message");while(history.size>50)history.removeFirst()}
     private val captureTask=Runnable { captureQueued=false }
+    private var flipPanelHandoffPending=false
     private val screenReceiver=object:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){
         RecoveryLog.add("Overlay received ${i.action}");diagnosticState("broadcast ${i.action}",true)
-        if(i.action==Intent.ACTION_SCREEN_OFF){GlassFrames.suspendCapture();handler.postDelayed({if(!usable())HandoffFrames.clear()},300);owner?.registry?.currentState=Lifecycle.State.CREATED;clearUnavailableEffect()}
+        if(i.action==Intent.ACTION_SCREEN_OFF){
+            val possibleFlipSwap=DeviceCompatibility.isFlip6(Build.MODEL) &&
+                (getSystemService(PowerManager::class.java).isInteractive || recentFlipCloseHandoff() || coverPanelOn())
+            if(possibleFlipSwap){
+                // Keep Compose alive while Samsung routes power from the outgoing panel
+                // to the incoming one. A short polling window avoids a false screen-off
+                // teardown before DisplayManager publishes the new active panel.
+                flipPanelHandoffPending=true
+                settleFlipPanelScreenOff(0)
+            }else{
+                GlassFrames.suspendCapture()
+                flipPanelHandoffPending=false
+                handler.postDelayed({if(!usable())HandoffFrames.clear()},300)
+                owner?.registry?.currentState=Lifecycle.State.CREATED
+                clearUnavailableEffect()
+            }
+        }
         else if(i.action==Intent.ACTION_USER_PRESENT){
+            flipPanelHandoffPending=false
             // Recreate the composition after unlock: old window IDs and stopped frame clocks are invalid.
-            handler.postDelayed({if(instance===this@StandaloneService && settings().getBoolean("enabled",false)){restart();RecoveryLog.add("Overlay rebuilt after unlock")}},150)
+            rebuildAfterUnlock()
         } else {updateDisplay();resumeIfUsable()}
     }}
+    /** On a Flip the unlock usually lands mid-unfold, so wait for the running effect to finish. */
+    private fun rebuildAfterUnlock(){
+        handler.postDelayed({
+            if(instance!==this@StandaloneService || !settings().getBoolean("enabled",false))return@postDelayed
+            if(DeviceCompatibility.isFlip6(Build.MODEL) && LiveAngles.effectFresh()){rebuildAfterUnlock();return@postDelayed}
+            restart();RecoveryLog.add("Overlay rebuilt after unlock")
+        },150)
+    }
+    private fun settleFlipPanelScreenOff(attempt:Int){
+        handler.postDelayed({
+            if(instance!==this@StandaloneService)return@postDelayed
+            if(flipPanelHandoffActive()){
+                flipPanelHandoffPending=false
+                RecoveryLog.add("Flip panel swap: retained live host after SCREEN_OFF broadcast")
+                HandoffStartupTrace.event("FLIP_SCREEN_OFF_HANDOFF","active built-in panel confirmed; composition retained")
+                updateDisplay("Flip panel handoff after SCREEN_OFF")
+                refreshSecondary()
+                resumeIfUsable()
+            }else{
+                val stillAwake=getSystemService(PowerManager::class.java).isInteractive || recentFlipCloseHandoff()
+                if(stillAwake && attempt<30){
+                    settleFlipPanelScreenOff(attempt+1)
+                }else{
+                    GlassFrames.suspendCapture()
+                    flipPanelHandoffPending=false
+                    owner?.registry?.currentState=Lifecycle.State.CREATED
+                    clearUnavailableEffect()
+                    if(!usable())HandoffFrames.clear()
+                }
+            }
+        },100)
+    }
     private fun motionUsable()=RuntimeConsent.ready(this) && getSystemService(PowerManager::class.java).isInteractive && !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun recentFlipCloseHandoff():Boolean {
+        if(!DeviceCompatibility.isFlip6(Build.MODEL) || !LiveAngles.effectFresh())return false
+        val angle=LiveAngles.currentAngle()
+        return angle.isFinite() && angle<=12f && LiveAngles.externalDirection()<0
+    }
+    private fun anyBuiltInPanelOn():Boolean {
+        if(!::displays.isInitialized)return false
+        return displays.displays.any{BuiltInPanel.accepts(it) && it.state==Display.STATE_ON}
+    }
+    private fun coverPanelOn():Boolean {
+        if(!::displays.isInitialized || !DeviceCompatibility.isFlip6(Build.MODEL))return false
+        return displays.displays.any { panel ->
+            if(!BuiltInPanel.accepts(panel) || panel.state!=Display.STATE_ON)return@any false
+            val mode=panel.mode
+            val shortSide=minOf(mode.physicalWidth,mode.physicalHeight)
+            val longSide=maxOf(mode.physicalWidth,mode.physicalHeight)
+            longSide>0 && shortSide.toFloat()/longSide>=.7f
+        }
+    }
+    private fun flipPanelHandoffActive():Boolean {
+        if(!DeviceCompatibility.isFlip6(Build.MODEL) || !::displays.isInitialized)return false
+        val interactive=getSystemService(PowerManager::class.java).isInteractive || coverPanelOn()
+        return FlipPanelOverlayPolicy.isPanelHandoff(true,interactive,recentFlipCloseHandoff(),anyBuiltInPanelOn())
+    }
     private val motionListener=LiveAngles.Listener { value,_ -> MotionGlass.angle(value);if(settings().getBoolean("motion_glass",true) || settings().getBoolean("motion_glass_cover_enabled",false))MotionGlass.refresh(this,motionUsable()) }
-    private fun usable()=RuntimeConsent.ready(this) && ::displays.isInitialized && displays.getDisplay(Display.DEFAULT_DISPLAY)?.state==Display.STATE_ON && !getSystemService(KeyguardManager::class.java).isKeyguardLocked()
-    private fun previewMode()=AnimationModePolicy.mirrors(settings().getString("animation_mode",AnimationModePolicy.DEFAULT)) && LiveAngles.effectAllowed && settings().getBoolean("cover_preview",true) && !settings().getBoolean("dual",false)
+    private fun usable():Boolean {
+        if(!RuntimeConsent.ready(this) || !::displays.isInitialized)return false
+        val locked=getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        if(locked && !DeviceCompatibility.isFlip6(Build.MODEL))return false
+        if(anyBuiltInPanelOn() || flipPanelHandoffActive())return true
+        return flipPanelHandoffPending &&
+            (getSystemService(PowerManager::class.java).isInteractive || recentFlipCloseHandoff())
+    }
+    private fun previewMode()=!DeviceCompatibility.isFlip6(Build.MODEL) && AnimationModePolicy.mirrors(settings().getString("animation_mode",AnimationModePolicy.DEFAULT)) && LiveAngles.effectAllowed && settings().getBoolean("cover_preview",true) && !settings().getBoolean("dual",false)
     private val runtimeSettings by lazy { RuntimeSettings.get(this) }
     private fun settings()=runtimeSettings
     override fun onServiceConnected(){
@@ -115,6 +196,7 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
     fun restart(){
         retainedPrimaryHost=false
         removeHost()
+        
         if(!RuntimeConsent.ready(this) || !settings().getBoolean("enabled",false)){note("Off — turn on Enable fold animation");return}
         runCatching { startForegroundService(Intent(this, FoldBackgroundService::class.java)) }.onFailure { note("Open Duo and tap Start background animation") }
         val display=displays.getDisplay(Display.DEFAULT_DISPLAY)?:return
@@ -141,7 +223,8 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         }
         compose.viewTreeObserver.addOnDrawListener{
 
-            val inner=minOf(screenWidth,screenHeight).toFloat()/maxOf(screenWidth,screenHeight)>.7f
+            val ratio=minOf(screenWidth,screenHeight).toFloat()/maxOf(screenWidth,screenHeight)
+        val inner=if(DeviceCompatibility.isFlip6(Build.MODEL))ratio<.7f else ratio>.7f
             val stamp=composedScreenshotStamp
             if(stamp>0L && stamp!=commitPendingStamp && stamp==HandoffFrames.forPanel(inner)?.stamp && compose.alpha>0f){
                 commitPendingStamp=stamp
@@ -171,17 +254,19 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         }})
         compose.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         compose.setViewTreeLifecycleOwner(lifecycle);compose.setViewTreeSavedStateRegistryOwner(lifecycle)
-        val intensity=settings().getFloat("intensity",.4f)
+        val intensity=if(DeviceCompatibility.isFlip6(Build.MODEL)) maxOf(.8f,settings().getFloat("intensity",.8f)) else settings().getFloat("intensity",.4f)
         compose.setContent {
             CompositionLocalProvider(LocalConfiguration provides config, LocalHinge provides rememberWindowHinge(context)) {
                 val screenshot=settings().getBoolean("dual",false)&&settings().getBoolean("screenshot_camera_startup",false)
-                val panelInner=minOf(screenWidth,screenHeight).toFloat()/maxOf(screenWidth,screenHeight)>.7f
+                val panelRatio=minOf(screenWidth,screenHeight).toFloat()/maxOf(screenWidth,screenHeight)
+                val flip6=DeviceCompatibility.isFlip6(Build.MODEL)
+                val panelInner=if(flip6)panelRatio<.7f else panelRatio>.7f
                 val outgoing=if(screenshot)HandoffFrames.forPanel(panelInner)?.takeIf{ScreenshotStartupPolicy.ownsFrame(it.physicalId,displayIdentity(displays.getDisplay(0)))} else null
                 val retained=if(screenshot && outgoing==null)IncomingAnimationFrame.retainedFor(displays.getDisplay(0),screenWidth,screenHeight) else null
                 val frozen=outgoing ?: retained
                 SideEffect{composedScreenshotStamp=outgoing?.stamp ?: 0L}
                 Box(Modifier.fillMaxSize()){
-                    DuoLiveShade(this@StandaloneService,intensity,innerPanel=panelInner,frozenFrame=frozen,opaqueContent=screenshot&&frozen!=null,liveFrame=if(screenshot&&frozen==null)IncomingAnimationFrame.frame?.takeIf{it.physicalId==displayIdentity(displays.getDisplay(0))} else null)
+                    DuoLiveShade(this@StandaloneService,intensity,innerPanel=panelInner,frozenFrame=frozen,opaqueContent=screenshot&&frozen!=null,liveFrame=if(screenshot&&frozen==null)IncomingAnimationFrame.frame?.takeIf{it.physicalId==displayIdentity(displays.getDisplay(0))} else null,flipMode=flip6)
                 }
             }
         }
@@ -194,28 +279,40 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         try {wm.addView(compose,lp);if(previewMode())PreviewTransition.markAnimation(compose);resumeIfUsable();requestCapture();note("Ready — Duo live shading running")}
         catch(e:Exception){removeHost();note("Could not attach overlay: ${e.javaClass.simpleName}")}
     }
-    private fun resumeIfUsable(){if(usable()){GlassFrames.resumeCapture();owner?.registry?.currentState=Lifecycle.State.RESUMED}}
+    private fun keepClosedCoverHostVisible():Boolean {
+        if(!DeviceCompatibility.isFlip6(Build.MODEL) || !settings().getBoolean("enabled",false) ||
+            !coverPanelOn() || screenWidth<=0 || screenHeight<=0)return false
+        val ratio=minOf(screenWidth,screenHeight).toFloat()/maxOf(screenWidth,screenHeight)
+        val angle=LiveAngles.currentAngle()
+        return ratio>=.7f && angle.isFinite() && angle<=12f
+    }
+    private fun resumeIfUsable(){if(usable()){GlassFrames.resumeCapture();owner?.registry?.currentState=Lifecycle.State.RESUMED;if(keepClosedCoverHostVisible())view?.alpha=1f}}
     override fun onMovement(){requestCapture()}
     override fun onFrame(active:Boolean,strength:Float){
         val changed=this.active!=active;this.active=active;this.strength=strength
-        if(!usable() || !LiveAngles.fresh() || !LiveAngles.effectAllowed){
+        val flipPoseRetained=DeviceCompatibility.isFlip6(Build.MODEL) && active &&
+            view?.isAttachedToWindow==true && LiveAngles.effectAllowed && strength>.003f
+        if(!usable() || (!LiveAngles.effectFresh() && !flipPoseRetained) || !LiveAngles.effectAllowed){
             val now=SystemClock.elapsedRealtime()
-            val transientOff=active && view?.alpha==1f && !settings().getBoolean("dual",false) &&
-                LiveAngles.fresh() && LiveAngles.effectAllowed &&
+            val transientOff=active && view?.isAttachedToWindow==true && !settings().getBoolean("dual",false) &&
+                flipPoseRetained && LiveAngles.effectAllowed &&
                 getSystemService(PowerManager::class.java).isInteractive &&
-                !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
                 displays.getDisplay(0)?.state==Display.STATE_OFF
             if(transientOff){
                 if(transientOffStarted==0L)transientOffStarted=now
+                val elapsed=now-transientOffStarted
                 if(CoverBridgePolicy.active(now,transientOffStarted)){
-                    HandoffStartupTrace.event("HOST_RETAIN_TRANSIENT_OFF","alpha retained; bounded 600ms; interactive and unlocked")
+                    val retainedAlpha=LiveEffectFadePolicy.alpha(elapsed)
+                    view?.alpha=retainedAlpha
+                    HandoffStartupTrace.event("HOST_RETAIN_TRANSIENT_OFF","alpha=$retainedAlpha; held for 2s then faded over 420ms")
                     return
                 }
             }
             hide();this.strength=0f;return
         }
         transientOffStarted=0L
-        val inner=minOf(screenWidth,screenHeight).toFloat()/maxOf(screenWidth,screenHeight)>.7f
+        val ratio=minOf(screenWidth,screenHeight).toFloat()/maxOf(screenWidth,screenHeight)
+        val inner=if(DeviceCompatibility.isFlip6(Build.MODEL))ratio<.7f else ratio>.7f
         val held=settings().getBoolean("dual",false)&&settings().getBoolean("screenshot_camera_startup",false)&&HandoffFrames.forPanel(inner)!=null
         view?.alpha=if(held || active && (liveVeil || image!=null))1f else 0f
         if(!inner && view?.alpha==1f)CoverStartupTrace.reveal()
@@ -234,13 +331,15 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         if(settings().getBoolean("enabled",false))resumeIfUsable()
         MotionGlass.refresh(this@StandaloneService,motionUsable())
         diagnosticState("poll")
-        val fresh=LiveAngles.fresh()
-        if(!fresh && (active || sourceWasFresh)){hide();note("Effect paused — waiting for fresh angles; panel session retained")}
+        val fresh=LiveAngles.effectFresh()
+        val flipPoseRetained=DeviceCompatibility.isFlip6(Build.MODEL) && active &&
+            view?.isAttachedToWindow==true && LiveAngles.effectAllowed && strength>.003f
+        if(!fresh && (active || sourceWasFresh) && !flipPoseRetained){hide();note("Effect paused — waiting for fresh angles; panel session retained")}
         sourceWasFresh=fresh
         refreshSecondary()
         handler.postDelayed(this,250)
     }}
-    private fun hide(){HandoffStartupTrace.event("HOST_HIDE","active=$active; fresh=${LiveAngles.fresh()}; allowed=${LiveAngles.effectAllowed}");view?.alpha=0f;active=false;handler.removeCallbacks(captureTask);captureQueued=false}
+    private fun hide(){HandoffStartupTrace.event("HOST_HIDE","active=$active; fresh=${LiveAngles.fresh()}; allowed=${LiveAngles.effectAllowed}");view?.alpha=if(keepClosedCoverHostVisible())1f else 0f;active=false;handler.removeCallbacks(captureTask);captureQueued=false}
     override fun onAccessibilityEvent(event:AccessibilityEvent)=Unit
     private fun requestCapture()=Unit // Retained host callback; this release never captures pixels.
     private fun updateDisplay(reason:String="display callback"){
@@ -248,7 +347,11 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         val display=displays.getDisplay(0)?:return
         // OFF snapshots may contain the previous panel's dimensions. Keep the prepared
         // live host until ON, then adapt it instead of compiling a new renderer.
-        val liveRetention=LiveHostRetentionPolicy.eligible(
+        val flipLiveRetention=DeviceCompatibility.isFlip6(Build.MODEL) &&
+            !settings().getBoolean("dual",false) && !settings().getBoolean("debug_mode",false) &&
+            settings().getString("animation_mode",AnimationModePolicy.DEFAULT)==AnimationModePolicy.DEFAULT &&
+            LiveAngles.effectAllowed // Unfolding swaps panels before the first angle arrives; rebuilding then loses the effect.
+        val liveRetention=if(DeviceCompatibility.isFlip6(Build.MODEL))flipLiveRetention else LiveHostRetentionPolicy.eligible(
             settings().getBoolean("dual",false),settings().getBoolean("debug_mode",false),
             settings().getString("animation_mode",AnimationModePolicy.DEFAULT)==AnimationModePolicy.DEFAULT,
             LiveAngles.fresh(),LiveAngles.effectAllowed,
@@ -307,6 +410,44 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
     fun refreshSecondary(){
         if(secondaryRefreshPending){secondaryRefreshPending=false;android.view.Choreographer.getInstance().removeFrameCallback(secondaryRefreshFrame)}
         if(!::displays.isInitialized)return
+        if(DeviceCompatibility.isFlip6(Build.MODEL)){
+            PreviewTransition.update(false,false)
+            closeScreenshotWindow()
+            val target=displays.displays.firstOrNull{it.displayId==1 && BuiltInPanel.accepts(it)}
+            val interactive=getSystemService(PowerManager::class.java).isInteractive
+            val unlocked=!getSystemService(KeyguardManager::class.java).isKeyguardLocked
+            val keepOverlay=FlipPanelOverlayPolicy.shouldRetain(
+                target!=null,settings().getBoolean("enabled",false),RuntimeConsent.ready(this),LiveAngles.effectAllowed)
+            if(!keepOverlay){
+                dismissSecondary();secondaryKey="";return
+            }
+            val panel=target!!
+            FlipCoverOrientation.observeRotation(panel)
+            val visible=FlipPanelOverlayPolicy.shouldBeVisible(panel.state==Display.STATE_ON,interactive,unlocked)
+            val ratio=minOf(panel.mode.physicalWidth,panel.mode.physicalHeight).toFloat()/maxOf(panel.mode.physicalWidth,panel.mode.physicalHeight)
+            val targetInner=ratio<.7f
+            val key=physicalKey(panel)+":flip-live:"+targetInner
+            if(secondaryKey==key && nativeOverlay?.attached==true){
+                nativeOverlay!!.setVisible(visible)
+                secondaryReadySnapshot=visible && nativeOverlay!!.draws>0
+                return
+            }
+            if(SystemClock.elapsedRealtime()<secondaryRetry)return
+            dismissSecondary()
+            try{
+                val intensity=maxOf(.8f,settings().getFloat("intensity",.8f))
+                val overlay=NativeInnerOverlay(this,panel,intensity,targetInner,true)
+                nativeOverlay=overlay
+                overlay.show();overlay.setVisible(visible);secondaryKey=key;secondaryError=""
+                secondaryReadySnapshot=visible && overlay.draws>0
+                RecoveryLog.add("Flip live panel overlay retained on D${panel.displayId}; visible=$visible; inner=$targetInner; geometry=${panel.mode.physicalWidth}x${panel.mode.physicalHeight}")
+            }catch(e:Exception){
+                dismissSecondary();secondaryKey="";secondaryError="${e.javaClass.simpleName}: ${e.message}"
+                secondaryRetry=SystemClock.elapsedRealtime()+1000
+                RecoveryLog.add("Flip secondary overlay error: $secondaryError")
+            }
+            return
+        }
         val current=displays.getDisplay(0)
         val primaryInner=current?.mode?.let{minOf(it.physicalWidth,it.physicalHeight).toFloat()/maxOf(it.physicalWidth,it.physicalHeight)>.7f}?:false
         PreviewTransition.configure(this)
