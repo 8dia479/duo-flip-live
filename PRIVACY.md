@@ -1,10 +1,10 @@
-# Duo Fold Live privacy policy
+# Duo Flip Live privacy policy
 
-Effective October 17, 2026. Developer: Joe Consorti. This policy covers the GitHub and Google Play editions of Duo Fold Live (org.duofold.live).
+Effective January 2, 2027. This policy covers Duo Flip Live (org.duofold.live), published at https://github.com/8dia479/duo-flip-live. It is a fork of Duo Fold Live by Joe Consorti, who does not maintain this version.
 
 ## Screen processing and accessibility
 
-After separate affirmative consent, Duo uses an authorized Shizuku or existing-root helper to capture and mirror displayed app content while fold animation is enabled and the phone is unlocked. Screen content can include personal information. Frames are processed locally in memory for glass effects and transitions; Duo does not save screen recordings or upload captured frames. Protected/secure captures are rejected. This privileged route does not use Android's MediaProjection permission dialog.
+After separate affirmative consent, Duo uses an authorized Shizuku or existing-root helper to capture and mirror displayed content while fold animation is enabled. On Galaxy Z Flip 6 this includes the lock screen; on other devices capture pauses while the phone is locked. Screen content can include personal information, such as lock screen notifications. Images captured while unlocked are not shown over the lock screen. Frames are processed locally in memory for glass effects and transitions; Duo does not save screen recordings or upload captured frames. Protected/secure captures are rejected. This privileged route does not use Android's MediaProjection permission dialog.
 
 The AccessibilityService hosts non-interactive animation overlays across displays, including over other apps. It does not retrieve window text or UI content, take accessibility screenshots, perform gestures, or automate taps. Duo is not designed as an accessibility tool for users with disabilities. Screen processing is performed separately by the privileged helper, not the accessibility screenshot API. The optional custom-wallpaper instrumentation helper separately uses UiAutomation window events, root package names, focus and geometry to identify Home and system windows and position the photo, including beneath lock-screen UI. It does not traverse node text or automate user actions. This metadata stays local and may appear in diagnostic reports you explicitly share. No accessibility data is automatically transmitted to the developer.
 
@@ -32,4 +32,4 @@ Revoke Shizuku authorization in Shizuku and accessibility/overlay permissions in
 
 ## Contact and updates
 
-For privacy questions or deletion requests concerning a report you previously shared with the developer, use https://github.com/joeconsorti/duo-fold-live/issues and identify the report without reposting sensitive content. The developer can remove material under their control; third-party copies are subject to the service's policies. Policy changes will be published here and included in the app.
+For privacy questions or deletion requests concerning a report you previously shared, contact the maintainer through https://github.com/8dia479/duo-flip-live and identify the report without reposting sensitive content. The developer can remove material under their control; third-party copies are subject to the service's policies. Policy changes will be published here and included in the app.

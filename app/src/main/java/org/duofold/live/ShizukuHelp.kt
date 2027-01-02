@@ -16,7 +16,7 @@ import androidx.compose.ui.platform.LocalContext
   if(expanded){
    ShizukuPlusDownload()
    Text("1 · Start with a working connection",style=MaterialTheme.typography.titleMedium)
-   Text("In Shizuku or Shizuku+, start in ADB mode and authorize Duo Fold Live. Return here and check that live angles change when you move the hinge. Shizuku+ is an independent fork; available controls vary by version.")
+   Text("In Shizuku or Shizuku+, start in ADB mode and authorize Duo Flip. Return here and check that live angles change when you move the hinge. Shizuku+ is an independent fork; available controls vary by version.")
    Text("2 · Optional local TCP for use away from Wi-Fi",style=MaterialTheme.typography.titleMedium)
    Text("On a Windows PC, download Google’s Platform Tools. Open PowerShell in the extracted platform-tools folder. Connect the unlocked phone by USB, enable USB debugging, and accept the phone’s authorization prompt. Run these commands on the PC:")
    Text(".\\adb.exe devices\n.\\adb.exe tcpip 5555",fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
@@ -26,7 +26,7 @@ import androidx.compose.ui.platform.LocalContext
    Text("Test before relying on it: unplug USB, turn Wi-Fi off, and confirm Shizuku+ still says Running and Duo still receives live angles. Localhost points to the phone itself; it can work without home Wi-Fi while ADB remains running. It is not a guarantee against Samsung stopping the service.")
    Text("TCP debugging can also listen on network interfaces; 127.0.0.1 as a client address does not make the server loopback-only. Use trusted networks. To leave TCP mode, reconnect USB and run .\\adb.exe -d usb, then restart Shizuku using your preferred method.",style=MaterialTheme.typography.bodySmall)
    Text("3 · Prevent unnecessary background shutdowns",style=MaterialTheme.typography.titleMedium)
-   Text("• Settings → Apps → Shizuku+ → Battery → Unrestricted. Do the same for Duo Fold Live.\n• Battery → Background usage limits: remove both from Sleeping / Deep sleeping apps and add them to Never sleeping apps where available. You can leave global app sleeping enabled.\n• Keep Developer options and USB debugging enabled. In Developer options, enable Disable ADB authorization timeout if available.\n• Set Default USB configuration to No data transfer / Charging only.\n• If Recent apps offers Keep open, you may use it for Shizuku+. It does not guarantee the service survives.")
+   Text("• Settings → Apps → Shizuku+ → Battery → Unrestricted. Do the same for Duo Flip.\n• Battery → Background usage limits: remove both from Sleeping / Deep sleeping apps and add them to Never sleeping apps where available. You can leave global app sleeping enabled.\n• Keep Developer options and USB debugging enabled. In Developer options, enable Disable ADB authorization timeout if available.\n• Set Default USB configuration to No data transfer / Charging only.\n• If Recent apps offers Keep open, you may use it for Shizuku+. It does not guarantee the service survives.")
    OutlinedButton(onClick={open(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)}){Text("Open Developer options")}
    OutlinedButton(onClick={runCatching{c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:${c.packageName}")))}}){Text("Duo app & battery settings")}
    Text("4 · Test locking and reboot recovery",style=MaterialTheme.typography.titleMedium)

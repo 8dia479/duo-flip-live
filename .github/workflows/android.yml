@@ -105,7 +105,7 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
           mkdir -p dist
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          apk="dist/Duo-Fold-Live-github-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.apk"
+          apk="dist/Duo-Flip-Live-github-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.apk"
           "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/github/release/app-github-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" verify --verbose --print-certs "$apk"
@@ -153,9 +153,9 @@ jobs:
             tag="v3.5.8"
             release_flags=(--latest)
           fi
-          gh release create "$tag" dist/Duo-Fold-Live-github-*.apk dist/SHA256SUMS.txt \
+          gh release create "$tag" dist/Duo-Flip-Live-github-*.apk dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Duo Fold Live $version" "${release_flags[@]}" \
+            --title "Duo Flip Live $version" "${release_flags[@]}" \
             --notes-file "$RUNNER_TEMP/release-notes.txt"
 
       - name: Remove temporary signing files
