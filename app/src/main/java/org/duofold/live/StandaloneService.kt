@@ -428,6 +428,7 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
             val targetInner=ratio<.7f
             val key=physicalKey(panel)+":flip-live:"+targetInner
             if(secondaryKey==key && nativeOverlay?.attached==true){
+                nativeOverlay!!.setOrientation(FlipCoverOrientation.requestedOrientation(this,panel))
                 nativeOverlay!!.setVisible(visible)
                 secondaryReadySnapshot=visible && nativeOverlay!!.draws>0
                 return
@@ -438,6 +439,7 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
                 val intensity=maxOf(.8f,settings().getFloat("intensity",.8f))
                 val overlay=NativeInnerOverlay(this,panel,intensity,targetInner,true)
                 nativeOverlay=overlay
+                overlay.setOrientation(FlipCoverOrientation.requestedOrientation(this,panel))
                 overlay.show();overlay.setVisible(visible);secondaryKey=key;secondaryError=""
                 secondaryReadySnapshot=visible && overlay.draws>0
                 RecoveryLog.add("Flip live panel overlay retained on D${panel.displayId}; visible=$visible; inner=$targetInner; geometry=${panel.mode.physicalWidth}x${panel.mode.physicalHeight}")

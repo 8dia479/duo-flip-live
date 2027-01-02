@@ -56,7 +56,9 @@ final class GlassCapture extends Binder {
     if(displayId<0||displayId>1)throw new IllegalArgumentException("Unsupported capture display");
     for(SurfaceControl sc:excluded)if(sc==null||!sc.isValid())throw new IllegalStateException("Overlay surface changed");
     Object wm=service("window","android.view.IWindowManager$Stub");Class<?> wa=Class.forName("android.view.IWindowManager");
-    if((boolean)wa.getMethod("isKeyguardLocked").invoke(wm))throw new IllegalStateException("Locked — capture paused");
+    boolean locked=(boolean)wa.getMethod("isKeyguardLocked").invoke(wm);
+    // Flip 6 usually unfolds locked. Protected layers (PIN entry, secure apps) are still refused below.
+    if(locked&&!(code==1&&DeviceCompatibility.isFlip6(android.os.Build.MODEL)))throw new IllegalStateException("Locked — capture paused");
     Object dm=service("display","android.hardware.display.IDisplayManager$Stub");Object info=Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,displayId);
     if(code==5){
      if(exactTask<0||!java.util.Objects.equals(expectedPhysical,String.valueOf(info.getClass().getField("uniqueId").get(info))))throw new IllegalStateException("Incoming identity changed");
@@ -93,7 +95,7 @@ final class GlassCapture extends Binder {
     if(after==null || after.getClass().getField("state").getInt(after)!=2 || after.getClass().getField("logicalWidth").getInt(after)!=w || after.getClass().getField("logicalHeight").getInt(after)!=h || after.getClass().getField("rotation").getInt(after)!=rotation ||
        !java.util.Objects.equals(info.getClass().getField("uniqueId").get(info),after.getClass().getField("uniqueId").get(after))){bitmap.recycle();throw new IllegalStateException("Panel changed during capture; retry before handoff");}
     if(code==5&&!EndpointWindowState.summarize(EndpointWindowTrace.dump(),exactTask,displayId).equals("READY; HAS_DRAWN")){bitmap.recycle();throw new IllegalStateException("Exact app moved during capture");}
-    result.putString("physicalId",String.valueOf(info.getClass().getField("uniqueId").get(info)));result.putInt("displayId",displayId);result.putParcelable("bitmap",bitmap);result.putInt("width",w);result.putInt("height",h);result.putInt("rotation",rotation);result.putLong("stamp",captureStarted);result.putBoolean("ok",true);
+    result.putString("physicalId",String.valueOf(info.getClass().getField("uniqueId").get(info)));result.putInt("displayId",displayId);result.putParcelable("bitmap",bitmap);result.putInt("width",w);result.putInt("height",h);result.putInt("rotation",rotation);result.putLong("stamp",captureStarted);result.putBoolean("locked",locked&&(boolean)wa.getMethod("isKeyguardLocked").invoke(wm));result.putBoolean("ok",true);
    }else throw new IllegalArgumentException("Unknown operation");
   }catch(Exception e){Throwable cause=e;while(cause.getCause()!=null)cause=cause.getCause();result.putString("error",cause.getClass().getSimpleName()+": "+cause.getMessage());}
   finally{if(buffer!=null)buffer.close();for(SurfaceControl sc:excluded)if(sc!=null)sc.release();Binder.restoreCallingIdentity(identity);}

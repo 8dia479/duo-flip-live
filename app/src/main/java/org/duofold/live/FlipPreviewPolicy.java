@@ -28,11 +28,24 @@ public final class FlipPreviewPolicy {
  /** The closed cover reads upright with its hinge along the top, so the far edge is the bottom.
   * The offset is a manual correction in quarter turns. */
  public static int coverShaderRotation(int quarterTurns) { return Math.floorMod(3 + quarterTurns, 4); }
- /** Clockwise quarter turns for the second-display cover image: the learned mounting difference
-  * plus the user's choice. The sign follows Flip 6 device reports: folding starts a quarter turn
-  * off, while unfolding already starts upright and must not be turned at all. */
+ /** Rotation in which the cover reads upright as the second display, or -1 while unknown.
+  * Flip 6 mounts it half a turn away from the rotation it uses as the primary display. */
+ public static int coverTargetRotation(int upright, int userTurns) {
+  return upright < 0 || upright > 3 ? -1 : Math.floorMod(upright + 2 + userTurns, 4);
+ }
+ /** Clockwise quarter turns still missing between the cover's current rotation and its target. */
  public static int contentTurns(int upright, int current, int userTurns) {
-  return Math.floorMod((upright < 0 || upright > 3 ? 0 : current - upright) + userTurns, 4);
+  int target = coverTargetRotation(upright, userTurns);
+  return Math.floorMod(target < 0 ? 2 + userTurns : target - current, 4);
+ }
+ /** Window orientation request that yields {@code rotation}; ActivityInfo.SCREEN_ORIENTATION_*. */
+ public static int orientationFor(int naturalWidth, int naturalHeight, int rotation) {
+  if (rotation < 0 || rotation > 3) return -1;
+  return (naturalWidth > naturalHeight ? new int[]{0, 9, 8, 1} : new int[]{1, 0, 9, 8})[rotation];
+ }
+ /** An image taken while unlocked must never appear over the lock screen. */
+ public static boolean frameAllowed(boolean capturedLocked, boolean nowLocked) {
+  return capturedLocked || !nowLocked;
  }
  /** Sensor events use elapsed-realtime nanoseconds. Never accept out-of-order samples. */
  public static final class Samples {

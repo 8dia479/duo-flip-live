@@ -502,10 +502,17 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    var applyRegionalBlur=false
    projectedDraw=false
    val rendering=GlassRenderOptions.mode(context)
-   val keyguardLocked=previewFlip && context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
-   // Secure keyguard layers cannot be read back as screenshots. Use Samsung's
-   // compositor background blur on the lock screen instead of waiting for a
-   // protected capture that Android will never provide.
+   val deviceLocked=previewFlip && context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+   // Never show an image captured while unlocked on top of the lock screen.
+   if(lastGoodFlipFrame?.let{FlipPreviewPolicy.frameAllowed(it.locked,deviceLocked)}==false)lastGoodFlipFrame=null
+   val safeFrame=frame?.takeIf{!previewFlip || preview || frozen || FlipPreviewPolicy.frameAllowed(it.locked,deviceLocked)}
+   // The lock screen itself can be captured, but PIN entry is protected. Without a usable
+   // image, fall back to Samsung's compositor background blur plus the hinge shading.
+   val keyguardLocked=deviceLocked && run{
+    val current=Point();display?.getRealSize(current)
+    listOfNotNull(safeFrame,lastGoodFlipFrame).none{it.displayId==display?.displayId && it.rotation==captureRotation() &&
+     GlassFramePolicy.usableFlipCache(it.stamp,SystemClock.elapsedRealtime(),it.width,it.height,current.x,current.y)}
+   }
    val regionalCompositor=(rendering=="system" || rendering=="system_projected" || keyguardLocked) && windowCanvas==null && !preview && !frozen && !reflectedCover && !preparedStandby
    val projectedCompositor=regionalCompositor && rendering=="system_projected" && !keyguardLocked
    if(!regionalCompositor)projectedBlur.clear()
@@ -530,8 +537,8 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     if(preview && frame!=null)canvas.drawBitmap(frame!!.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),null)
     val coverTurns=if(previewFlip && !preview && !inner && windowCanvas==null)FlipCoverOrientation.turns(context,display) else 0
     // The turned image replaces the sideways one, so it must also be there at rest and between captures.
-    // Never over the keyguard, and never an image from an earlier fold.
-    val turnedFrame=if(coverTurns==0 || keyguardLocked)null else (frame ?: lastGoodFlipFrame)?.takeIf{it.displayId==display?.displayId && it.rotation==captureRotation() && SystemClock.elapsedRealtime()-it.stamp<10_000L}
+    // Never an image from an earlier fold.
+    val turnedFrame=if(coverTurns==0 || keyguardLocked)null else (safeFrame ?: lastGoodFlipFrame)?.takeIf{it.displayId==display?.displayId && it.rotation==captureRotation() && SystemClock.elapsedRealtime()-it.stamp<10_000L}
     if(turnedFrame!=null){
      turnCover(canvas,coverTurns)
      canvas.drawBitmap(turnedFrame.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),basePaint)
@@ -541,7 +548,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      endpoint=!preview && inner && angleFresh() && LiveAngles.effectAllowed && targetAngle.isFinite() && targetAngle>=FoldThreshold.sanitize(openThreshold)
      if(endpoint){
       val current=Point();display?.getRealSize(current)
-      val content=frame
+      val content=safeFrame
       if(content!=null && GlassFramePolicy.usable(content.stamp,SystemClock.elapsedRealtime(),content.width,content.height,current.x,current.y))rendered=content else endpoint=false
      }
      return@runCatching
@@ -549,7 +556,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     paintedEffect=true
     val size=Point()
     if(!preview && !frozen)CoverBridge.size(display,size)
-    val live=frame
+    val live=safeFrame
     // On Flip 6, capture is explicitly requested from the display hosting
     // this renderer. During Samsung's panel remap, getUniqueId() can describe
     // the remapped logical display differently from the capture service's
