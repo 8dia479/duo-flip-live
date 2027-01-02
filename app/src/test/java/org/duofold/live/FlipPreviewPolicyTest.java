@@ -69,13 +69,6 @@ public class FlipPreviewPolicyTest {
     assertEquals(0,FlipPreviewPolicy.contentTurns(upright,FlipPreviewPolicy.coverTargetRotation(upright,user),user));
   }
  }
- @Test public void orientationRequestMatchesTargetRotation() {
-  assertEquals(-1,FlipPreviewPolicy.orientationFor(720,748,-1));
-  assertEquals(1,FlipPreviewPolicy.orientationFor(720,748,0));
-  assertEquals(9,FlipPreviewPolicy.orientationFor(720,748,2));
-  assertEquals(0,FlipPreviewPolicy.orientationFor(748,720,0));
-  assertEquals(8,FlipPreviewPolicy.orientationFor(748,720,2));
- }
  @Test public void unlockedContentNeverAppearsOverTheLockScreen() {
   assertFalse(FlipPreviewPolicy.frameAllowed(false,true));
   assertTrue(FlipPreviewPolicy.frameAllowed(true,true));

@@ -38,11 +38,6 @@ public final class FlipPreviewPolicy {
   int target = coverTargetRotation(upright, userTurns);
   return Math.floorMod(target < 0 ? 2 + userTurns : target - current, 4);
  }
- /** Window orientation request that yields {@code rotation}; ActivityInfo.SCREEN_ORIENTATION_*. */
- public static int orientationFor(int naturalWidth, int naturalHeight, int rotation) {
-  if (rotation < 0 || rotation > 3) return -1;
-  return (naturalWidth > naturalHeight ? new int[]{0, 9, 8, 1} : new int[]{1, 0, 9, 8})[rotation];
- }
  /** An image taken while unlocked must never appear over the lock screen. */
  public static boolean frameAllowed(boolean capturedLocked, boolean nowLocked) {
   return capturedLocked || !nowLocked;

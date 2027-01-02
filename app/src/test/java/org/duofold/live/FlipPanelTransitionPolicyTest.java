@@ -48,4 +48,26 @@ public class FlipPanelTransitionPolicyTest {
                 "DeviceState{identifier=0, name='CLOSED'}\nDeviceState{identifier=5, name='CONCURRENT_INNER_DEFAULT'}"));
         assertEquals(-1, FlipPanelStateController.findDualState("DeviceState{identifier=0, name='CLOSED'}"));
     }
+
+    @Test public void closedPhoneAlwaysReturnsToTheRealCover() {
+        assertTrue(FlipPanelTransitionPolicy.handToCover(true, true, 0L, 0L));
+        // Unfolding has just begun and the system still reports closed.
+        assertFalse(FlipPanelTransitionPolicy.handToCover(true, false, 300L, 300L));
+        // A bounced lid signal or late sample must not keep both panels on.
+        assertTrue(FlipPanelTransitionPolicy.handToCover(true, false, 1_500L, 1_500L));
+        assertFalse(FlipPanelTransitionPolicy.handToCover(false, true, 5_000L, 5_000L));
+    }
+
+    @Test public void ignoresAnglesThatArriveJustAfterTheLidShut() {
+        assertTrue(FlipPanelTransitionPolicy.lateAfterShut(10_000L, 10_200L));
+        assertFalse(FlipPanelTransitionPolicy.lateAfterShut(10_000L, 11_000L));
+        assertFalse(FlipPanelTransitionPolicy.lateAfterShut(0L, 500L));
+    }
+
+    @Test public void readsTheSystemPostureInBothFormats() {
+        assertTrue(FlipPanelStateController.isBaseClosed("Committed state: 4\nBase state: 0\nOverride state: 4", 0));
+        assertTrue(FlipPanelStateController.isBaseClosed("Base state: DeviceState{identifier=0, name='CLOSED', app_accessible=true}", -1));
+        assertFalse(FlipPanelStateController.isBaseClosed("Committed state: 0\nBase state: DeviceState{identifier=2, name='HALF_CLOSED'}", 0));
+        assertFalse(FlipPanelStateController.isBaseClosed("Committed state: 0", 0));
+    }
 }

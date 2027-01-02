@@ -15,6 +15,20 @@ public final class FlipPanelTransitionPolicy {
 
     private FlipPanelTransitionPolicy() {}
 
+    /**
+     * Whether to give the phone back to the real cover while both panels are forced on.
+     * A start from closed also reads "closed" at first, so without a closing movement
+     * the hinge must have been still for a moment.
+     */
+    public static boolean handToCover(boolean systemClosed, boolean closing, long sinceDualMs, long sinceMoveMs) {
+        return systemClosed && (closing || (sinceDualMs >= 1_500L && sinceMoveMs >= 800L));
+    }
+
+    /** Angle samples this soon after the lid shut belong to the finished fold. */
+    public static boolean lateAfterShut(long shutAtMs, long nowMs) {
+        return shutAtMs > 0L && nowMs - shutAtMs < 1_000L;
+    }
+
     /** Returns the desired mode; invalid samples never change the current mode. */
     public static int next(int current, float angle) {
         if (!Float.isFinite(angle) || angle < 0f || angle > 180f) return current;
