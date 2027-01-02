@@ -1,6 +1,8 @@
 package org.duofold.live
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Display
 import androidx.compose.runtime.getValue
@@ -16,24 +18,46 @@ internal object FlipCoverOrientation {
     const val USER_KEY = "flip_cover_screen_trim"
     const val DEFAULT_TURNS = 0
 
-    /** True only while the dual-panel override is actually applied. Written on the main thread. */
-    var dualApplied by mutableStateOf(false)
+    /** [FlipCoverCurtain] phase reported by the panel controller. Written on the main thread. */
+    var phase by mutableStateOf(FlipCoverCurtain.NORMAL)
         private set
-    /** Cover images captured before this moment show the other orientation. */
-    @Volatile var changedAtMs = 0L
+    private var fromDual by mutableStateOf(false)
+    /** The overlay must stay opaque: turned image, curtain, or the curtain's fade-out. */
+    var covering by mutableStateOf(false)
         private set
+    private var changedAtMs = -1L
+    private val main = Handler(Looper.getMainLooper())
+    private val uncover = Runnable { covering = false }
 
-    fun markDualApplied(value: Boolean) {
-        if (dualApplied == value) return
+    fun markPhase(value: Int, rotation: Int = -1) {
+        if (phase == value) return
+        fromDual = phase == FlipCoverCurtain.DUAL
         changedAtMs = SystemClock.elapsedRealtime()
-        dualApplied = value
-        RecoveryLog.add("Flip cover image turned: $value")
+        phase = value
+        covering = true
+        main.removeCallbacks(uncover)
+        if (value == FlipCoverCurtain.NORMAL) main.postDelayed(uncover, FlipCoverCurtain.SETTLE_MS + FlipCoverCurtain.OPEN_MS + 30L)
+        RecoveryLog.add("Flip cover phase: $value; cover rotation=$rotation")
         GlassFrames.requestFreshCapture()
+    }
+
+    /** Cover images captured before the latest switch show the other orientation. */
+    fun currentImage(stamp: Long): Boolean = changedAtMs < 0L || stamp >= changedAtMs + when (phase) {
+        FlipCoverCurtain.DUAL -> FlipCoverCurtain.CAPTURE_SETTLE_MS
+        FlipCoverCurtain.SWITCHING -> if (fromDual) -10_000L else 0L
+        else -> FlipCoverCurtain.SETTLE_MS
+    }
+
+    fun curtain(display: Display?, imageAtMs: Long): Float {
+        if (display == null || display.displayId != 1 || !covering) return 0f
+        val now = SystemClock.elapsedRealtime()
+        return FlipCoverCurtain.alpha(phase, fromDual, if (changedAtMs < 0L) -1L else now - changedAtMs,
+            if (imageAtMs <= 0L) -1L else now - imageAtMs)
     }
 
     /** Clockwise quarter turns for the image on [display]. */
     fun turns(context: Context, display: Display?): Int {
-        val active = dualApplied
+        val active = phase == FlipCoverCurtain.DUAL || (phase == FlipCoverCurtain.SWITCHING && fromDual)
         if (display == null || display.displayId != 1) return 0
         return FlipPreviewPolicy.contentTurns(active,
             context.getSharedPreferences("standalone", 0).getInt(USER_KEY, DEFAULT_TURNS))

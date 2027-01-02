@@ -242,7 +242,7 @@ internal object DuoGlassShader {
   AndroidView(factory={PreparedGlassHost(it)},modifier=Modifier.fillMaxSize(),update={it.alpha=renderAlpha;it.configure(frame,amount,intensity,inner,rotation,angle)})
   return
  }
- AndroidView(factory={FrostSurface(it,reflectedCover=reflectedCover,previewFlip=flipMode)},modifier=effectModifier,update={it.alpha=if(flipMode && !inner && FlipCoverOrientation.turns(it.context,it.display)!=0)1f else renderAlpha;it.configure(frame,amount,intensity,inner,rotation,frozenFrame!=null,angle,opaqueContent,if(liveFrame!=null)IncomingGhostDiagnostic.mode else 0)})
+ AndroidView(factory={FrostSurface(it,reflectedCover=reflectedCover,previewFlip=flipMode)},modifier=effectModifier,update={it.alpha=if(flipMode && !inner && it.display?.displayId==1 && FlipCoverOrientation.covering)1f else renderAlpha;it.configure(frame,amount,intensity,inner,rotation,frozenFrame!=null,angle,opaqueContent,if(liveFrame!=null)IncomingGhostDiagnostic.mode else 0)})
 }
 internal class FrostSurface(context:Context,private val preview:Boolean=false,private val reflectedCover:Boolean=false,private val previewFlip:Boolean=false):SurfaceView(context),SurfaceHolder.Callback {
  private val projectedBlur=ProjectedSystemGlassBlur(context)
@@ -327,6 +327,8 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
   paint.shader=null
  }
  private var bitmap:Bitmap?=null
+ private var turnedImageAt=0L
+ private var curtainMoving=false
  private var lastGoodFlipFrame:GlassFrame?=null
  private var classic=false
  private var readinessGeneration=0
@@ -418,6 +420,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    }
    lastFrameNanos=now
    drawFrame()
+   if(curtainMoving)requestDraw()
    if(!preparedStandby && !preview && angleFresh() && targetAngle.isFinite() && (kotlin.math.abs(renderedAngle-targetAngle)>=.01f || inner && MotionGlass.returning()))requestDraw()
   }
  }
@@ -504,7 +507,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
    val rendering=GlassRenderOptions.mode(context)
    val deviceLocked=previewFlip && context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
    // Never show an image captured while unlocked on top of the lock screen.
-   fun flipUsable(f:GlassFrame)=FlipPreviewPolicy.frameAllowed(f.locked,deviceLocked) && (inner || f.stamp>=FlipCoverOrientation.changedAtMs)
+   fun flipUsable(f:GlassFrame)=FlipPreviewPolicy.frameAllowed(f.locked,deviceLocked) && (inner || FlipCoverOrientation.currentImage(f.stamp))
    if(lastGoodFlipFrame?.let{flipUsable(it)}==false)lastGoodFlipFrame=null
    val safeFrame=frame?.takeIf{!previewFlip || preview || frozen || flipUsable(it)}
    // The lock screen itself can be captured, but PIN entry is protected. Without a usable
@@ -540,6 +543,7 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     // The turned image replaces the sideways one, so it must also be there at rest and between captures.
     // Never an image from an earlier fold.
     val turnedFrame=if(coverTurns==0 || keyguardLocked)null else (safeFrame ?: lastGoodFlipFrame)?.takeIf{it.displayId==display?.displayId && it.rotation==captureRotation() && SystemClock.elapsedRealtime()-it.stamp<10_000L}
+    if(turnedFrame==null)turnedImageAt=0L else if(turnedImageAt==0L)turnedImageAt=SystemClock.elapsedRealtime()
     if(turnedFrame!=null){
      turnCover(canvas,coverTurns)
      canvas.drawBitmap(turnedFrame.bitmap,null,RectF(0f,0f,width.toFloat(),height.toFloat()),basePaint)
@@ -687,6 +691,11 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
     }
    }finally{
     // Synchronize the owned blur child with the projected buffer, including clear/fallback frames.
+    // Last, above every drawing path and early return.
+    val coverPanel=previewFlip && !preview && !frozen && !inner && windowCanvas==null
+    val curtain=if(coverPanel)FlipCoverOrientation.curtain(display,turnedImageAt) else 0f
+    if(curtain>0f)canvas.drawColor(Color.argb((curtain*255f).toInt(),0,0,0))
+    curtainMoving=coverPanel && display?.displayId==1 && FlipCoverOrientation.covering && (curtain>0f || FlipCoverOrientation.phase!=FlipCoverCurtain.DUAL)
     if(regionalCompositor){
      val quality=context.getSharedPreferences("standalone",0)
      val progress=if(inner)amount else if(hingeAngle.isFinite())hingeAngle/90f else amount*110f/90f

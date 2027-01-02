@@ -29,6 +29,7 @@ public final class FlipPanelStateController {
     private static final long IDLE_RELEASE_MS = 8_000L;
     private static final long SETTLE_MS = 400L;
     private static final long WATCH_MS = 250L;
+    private static final long CURTAIN_LEAD_MS = 110L;
 
     private final Object lock = new Object();
     private Handler handler;
@@ -46,9 +47,10 @@ public final class FlipPanelStateController {
     private boolean initialized;
     private boolean externalOverride;
     private boolean ownsOverride;
-    private volatile int dualStateId = -1;
+    private int dualStateId = -1;
     private int closedStateId = -1;
-    private volatile int appliedId = -1;
+    private int appliedId = -1;
+    private volatile int coverPhase = FlipCoverCurtain.NORMAL;
     private int settleChecks;
     private volatile boolean wakePending;
     private volatile String status = "Flip dual-panel control off; One UI manages both screens";
@@ -128,8 +130,17 @@ public final class FlipPanelStateController {
         handler.postDelayed(watchClosed, WATCH_MS);
     }
 
-    /** Whether both panels are being forced on right now, as opposed to merely wanted. */
-    public boolean dualApplied() { return appliedId >= 0 && appliedId == dualStateId; }
+    public int coverPhase() { return coverPhase; }
+
+    private boolean dualApplied() { return appliedId >= 0 && appliedId == dualStateId; }
+
+    /** Give the app, which polls every 20 ms, time to draw the curtain before the cover flips. */
+    private void beginSwitch(long leadMs) {
+        coverPhase = FlipCoverCurtain.SWITCHING;
+        SystemClock.sleep(leadMs);
+    }
+
+    private void endSwitch() { coverPhase = dualApplied() ? FlipCoverCurtain.DUAL : FlipCoverCurtain.NORMAL; }
 
     public String status() { return status; }
 
@@ -206,11 +217,15 @@ public final class FlipPanelStateController {
             if (ownsOverride) releaseOwned();
             return;
         }
+        // Unfolding from closed must light the inner panel quickly, so its lead is shorter.
+        if (target == FlipPanelTransitionPolicy.DUAL) beginSwitch(wakePending ? 30L : CURTAIN_LEAD_MS);
+        else if (dualApplied()) beginSwitch(CURTAIN_LEAD_MS);
         CommandResult request = run("cmd", "device_state", "state", Integer.toString(id));
         // A timed-out command may still have taken effect; treat it as owned so it is reset.
         if (request.ok() || request.exitCode == CommandResult.TIMEOUT) {
             ownsOverride = true;
             appliedId = id;
+            endSwitch();
             status = (target == FlipPanelTransitionPolicy.DUAL ? "Both Flip panels" : "Cover panel")
                     + " requested ON (state " + id + ")";
             // One UI wakes the phone when its own posture opens; an override can pre-empt that.
@@ -223,6 +238,7 @@ public final class FlipPanelStateController {
         } else {
             status = "Flip panel state request failed: " + request.summary();
             if (ownsOverride) releaseOwned(); else MARKER.delete();
+            endSwitch();
         }
     }
 
@@ -278,14 +294,17 @@ public final class FlipPanelStateController {
     }
 
     private void releaseOwned() {
+        if (dualApplied()) beginSwitch(CURTAIN_LEAD_MS);
         CommandResult reset = run("cmd", "device_state", "state", "reset");
         if (reset.ok()) {
             ownsOverride = false;
             appliedId = -1;
+            endSwitch();
             MARKER.delete();
             status = "Flip panel override released; One UI manages both screens";
         } else {
             status = "Flip panel reset failed: " + reset.summary();
+            endSwitch();
             synchronized (lock) {
                 handler.removeCallbacks(applyLatest);
                 handler.postDelayed(applyLatest, 350L);
